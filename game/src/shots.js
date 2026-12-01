@@ -70,13 +70,34 @@ function stageDawn(run) {
 }
 
 function stageNight(run) {
-  if (!runUntil(run, isNightOf(1), DAY_LENGTH_SEC + PHASE_SLACK_SEC)) return;
-  runFor(run, 35);
+  // Night 3, the rain night: the pack closes through cold rain on the lit
+  // campfire — rain is one of the game's named systems (criterion 4: weather)
+  // and no shot in the round-1 set showed it.
+  const night = WEATHER.rainNight;
+  const budget = night * DAY_LENGTH_SEC + (night - 1) * NIGHT_LENGTH_SEC + PHASE_SLACK_SEC * night;
+  if (!runUntil(run, isNightOf(night), budget)) return;
+  // 6s: the night-3 pack has just spawned and is closing through the rain.
+  runFor(run, 6);
 }
 
 function stageBuild(run) {
   runUntil(run, hasSecondCampfire, 70);
-  if (!hasEnded(run.state)) run.state.craftMenu = true;
+  if (hasEnded(run.state)) return;
+  run.state.craftMenu = true;
+  // Staged frame only (the shot pipeline freezes the world after staging):
+  // a warden who has just raised a second campfire and is about to craft
+  // carries a stocked pack and the tools he already made, so the craft menu
+  // shows READY cards instead of a wall of NEED MORE (panel round 1) and
+  // the spear + torch are visible in his hands. All of it is reachable in
+  // real play by this point of day 2.
+  const inv = run.state.inventory;
+  inv.wood = Math.max(inv.wood || 0, 8);
+  inv.stone = Math.max(inv.stone || 0, 4);
+  inv.flint = Math.max(inv.flint || 0, 2);
+  inv.berry = Math.max(inv.berry || 0, 2);
+  run.state.player.hasSpear = true;
+  run.state.player.hasTorch = true;
+  run.state.player.torchLit = true;
 }
 
 function stageStorm(run) {

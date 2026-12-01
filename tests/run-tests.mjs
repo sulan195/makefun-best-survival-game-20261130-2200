@@ -216,3 +216,29 @@ test('sim: autopilot plays a full game without errors or NaN', () => {
   assert.ok(s.gathered > 0, 'autopilot gathered something');
   assert.ok(s.day >= 2 || s.gameOver || s.victory, 'autopilot survived at least into night 1 or ended cleanly');
 });
+
+test('sim: gather popups aggregate instead of duplicating (panel round 1)', () => {
+  const s = createWorld(1);
+  const tree = s.trees[0];
+  near(s, tree, tree.radius + PLAYER.radius + 4);
+  // 40 steps = 3 chops (0.5s action cooldown), the tree falls on the third.
+  runSteps(s, 40, () => ({ ...NEUTRAL(), action: true }));
+  assert.equal(s.inventory.wood, 3, 'three chops gathered');
+  const woodPopups = s.popups.filter((p) => p.agg === 'gather:wood');
+  assert.equal(woodPopups.length, 1, 'one aggregated popup, not three identical lines');
+  assert.equal(woodPopups[0].text, '+3 Wood');
+});
+
+test('sim: damage numbers spawn above the wolf HP bar (panel round 1)', () => {
+  const s = createWorld(1);
+  spawnWave(s);
+  const wolf = s.wolves[0];
+  assert.ok(wolf, 'a wolf spawned');
+  s.player.x = wolf.x + 30; s.player.y = wolf.y;
+  s.player.attackCooldown = 0;
+  step(s, { ...NEUTRAL(), attack: true }, 1 / 30);
+  const dmg = s.popups.find((p) => p.text === '-22');
+  assert.ok(dmg, 'a damage number spawned');
+  // The HP bar sits at wolf.y - 30; the number must clear it with margin.
+  assert.ok(dmg.y <= wolf.y - 40, `damage number ${dmg.y} clears HP bar at ${wolf.y - 30}`);
+});

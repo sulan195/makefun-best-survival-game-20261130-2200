@@ -58,14 +58,28 @@ function attackRangeFor(player) {
   return PLAYER.attackRange + (player.hasSpear ? SPEAR_REACH_BONUS : 0);
 }
 
-function popup(state, x, y, text, color = COLORS.text) {
+function popup(state, x, y, text, color = COLORS.text, agg = null) {
   const duplicate = state.popups.some((p) => p.text === text && p.life > POPUP_LIFE - 0.4);
   if (duplicate) return;
+  if (agg) {
+    // Gather feedback aggregates: chopping the same tree twice in a row used
+    // to spawn two identical "+1 Wood" lines that read as a glitch (panel
+    // round 1). One live popup per aggregate key instead — the count climbs
+    // ("+2 Wood") and the life refreshes, so the feedback stays readable.
+    const live = state.popups.find((p) => p.agg === agg && p.life > 0 && Math.hypot(p.x - x, p.y - y) < 70);
+    if (live) {
+      live.count = (live.count || 1) + 1;
+      live.text = `+${live.count} ${live.label}`;
+      live.life = POPUP_LIFE;
+      return;
+    }
+  }
   // Stack: several feedback numbers spawned at one spot in the same frames
   // (e.g. "+1 Stone" + "Crafted Campfire") pile up unreadably. Shift each
   // new popup above the live ones near it, so they read as a list.
   const near = state.popups.filter((p) => p.life > 0 && Math.hypot(p.x - x, p.y - y) < 50).length;
-  state.popups.push({ x, y: y - near * 16, text, color, life: POPUP_LIFE, maxLife: POPUP_LIFE });
+  const m = /^\+1 (.+)$/.exec(text);
+  state.popups.push({ x, y: y - near * 20, text, color, life: POPUP_LIFE, maxLife: POPUP_LIFE, agg, count: 1, label: m ? m[1] : text });
 }
 
 function burst(state, x, y, count, color, speed = 120) {
@@ -338,7 +352,7 @@ function giveItem(state, kind, x, y, label) {
   state.inventory[kind] = (state.inventory[kind] || 0) + 1;
   state.gathered += 1;
   state.score += 10;
-  popup(state, x, y - 20, `+1 ${label}`, COLORS.good);
+  popup(state, x, y - 20, `+1 ${label}`, COLORS.good, `gather:${kind}`);
 }
 
 function gatherTree(state, tree) {
@@ -364,7 +378,7 @@ function gatherRock(state, rock) {
   const flint = state.rng.chance(0.5);
   if (flint && hasRoom(state)) {
     state.inventory.flint += 1;
-    popup(state, rock.x, rock.y - 40, '+1 Flint', COLORS.good);
+    popup(state, rock.x, rock.y - 40, '+1 Flint', COLORS.good, 'gather:flint');
   }
 }
 
@@ -417,7 +431,10 @@ function damageWolf(state, wolf, damage) {
   wolf.hp -= damage;
   wolf.hurtT = 0.2;
   burst(state, wolf.x, wolf.y, 8, COLORS.spark, 160);
-  popup(state, wolf.x, wolf.y - 24, `-${damage}`, COLORS.bad);
+  // Damage numbers spawn ABOVE the wolf's HP bar, never on it: the bar sits
+  // at wolf.y - 30 (regular) with the GREY MAW nameplate at -54 (alpha), and
+  // the old spawn at -24 printed "-22" straight across the bar (panel round 1).
+  popup(state, wolf.x, wolf.y - (wolf.kind === KIND.ALPHA ? 68 : 46), `-${damage}`, COLORS.bad);
   if (wolf.hp > 0) return;
   state.wolves = state.wolves.filter((w) => w !== wolf);
   state.kills += 1;
@@ -605,7 +622,9 @@ function wolfBitePlayer(state, wolf, damage) {
   const p = state.player;
   p.hp = Math.max(0, p.hp - damage);
   p.lastWolfHitT = state.time;
-  popup(state, p.x, p.y - 30, `-${damage}`, COLORS.bad);
+  // Damage taken spawns BELOW the warden: the old spot (p.y - 30) rose straight
+  // into Grey Maw's nameplate while duelling the alpha (cover, round 2).
+  popup(state, p.x, p.y + 34, `-${damage}`, COLORS.bad);
   burst(state, p.x, p.y, 6, COLORS.bad, 120);
   const d = dist(wolf.x, wolf.y, p.x, p.y) || 1;
   p.x = clamp(p.x + ((p.x - wolf.x) / d) * KNOCKBACK, PLAYER.radius, WORLD.width - PLAYER.radius);

@@ -148,6 +148,37 @@ function inEllipse(e, x, y, pad) {
 }
 
 // ---------- ground ----------
+// Organic biome edges: a zone's outline undulates with two smooth sine
+// harmonics (per-zone phase from a hash, so every zone wobbles differently
+// but deterministically) instead of the old rounded rectangle, which the
+// round-1 panel read as stiff "programmer art". The wobble is ±~20px, so
+// zones keep their map position and resource identity.
+function zoneEdgeOffset(t, phase1, phase2) {
+  return Math.sin(t * Math.PI * 2 * 3 + phase1) * 13 + Math.sin(t * Math.PI * 2 * 7 + phase2) * 7;
+}
+function zonePath(ctx, z, seed) {
+  const p1 = hash2(seed, 11) * Math.PI * 2, p2 = hash2(seed, 23) * Math.PI * 2;
+  const per = 2 * (z.w + z.h), STEP = 56;
+  // Each point carries its outward normal explicitly (top: up, right: right,
+  // bottom: down, left: left), so the wobble never leaks onto the wrong edge.
+  const pts = [];
+  for (let x = z.x; x <= z.x + z.w; x += STEP) pts.push([x, z.y, 0, -1, x - z.x]);
+  for (let y = z.y; y <= z.y + z.h; y += STEP) pts.push([z.x + z.w, y, 1, 0, z.w + (y - z.y)]);
+  for (let x = z.x + z.w; x >= z.x; x -= STEP) pts.push([x, z.y + z.h, 0, 1, z.w + z.h + (z.x + z.w - x)]);
+  for (let y = z.y + z.h; y >= z.y; y -= STEP) pts.push([z.x, y, -1, 0, 2 * z.w + z.h + (z.y + z.h - y)]);
+  const n = pts.length;
+  const out = pts.map(([x, y, nx, ny, along]) => {
+    const o = zoneEdgeOffset(along / per, p1, p2);
+    return [x + nx * o, y + ny * o];
+  });
+  ctx.beginPath();
+  ctx.moveTo((out[0][0] + out[n - 1][0]) / 2, (out[0][1] + out[n - 1][1]) / 2);
+  for (let i = 0; i < n; i++) {
+    const [x, y] = out[i], [nx2, ny2] = out[(i + 1) % n];
+    ctx.quadraticCurveTo(x, y, (x + nx2) / 2, (y + ny2) / 2);
+  }
+  ctx.closePath();
+}
 function crack(ctx, x, y, h, hot) {
   ctx.strokeStyle = hot ? 'rgba(255,122,47,0.85)' : 'rgba(40,36,34,0.45)';
   ctx.lineWidth = hot ? 2 : 1.4; ctx.beginPath(); ctx.moveTo(x, y);
@@ -161,8 +192,13 @@ function tuft(ctx, x, y, color) {
 }
 function groundPattern(ctx, state, cam, view) {
   ctx.fillStyle = GRASS.base; ctx.fillRect(0, 0, WORLD.width, WORLD.height);
-  for (const key of ZONE_ORDER) {
-    const z = ZONES[key]; ctx.fillStyle = ZONE_LOOK[key].base; roundRect(ctx, z.x, z.y, z.w, z.h, 46); ctx.fill();
+  for (let zi = 0; zi < ZONE_ORDER.length; zi++) {
+    const key = ZONE_ORDER[zi], z = ZONES[key];
+    ctx.fillStyle = ZONE_LOOK[key].base;
+    zonePath(ctx, z, zi + 1); ctx.fill();
+    // Soft rim so the wobbly edge melts into the grass instead of cutting it.
+    ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 16; ctx.strokeStyle = ZONE_LOOK[key].speck;
+    zonePath(ctx, z, zi + 1); ctx.stroke(); ctx.restore();
   }
   const pond = state.pond;
   if (pond) {
@@ -191,11 +227,21 @@ function drawCoast(ctx, time) {
   ctx.lineWidth = 3; ctx.strokeStyle = `rgba(242,227,194,${(0.45 + Math.sin(time * 1.5) * 0.15).toFixed(3)})`;
   ctx.strokeRect(30, 30, WORLD.width - 60, WORLD.height - 60);
 }
-function drawZoneLabels(ctx) {
+function drawZoneLabels(ctx, cam, view) {
   // Labels sit at each zone's vertical centre and are drawn AFTER the
   // entities (see render), so a tree never covers the middle of a word and
-  // the text never hides under the top HUD band.
-  for (const key of ZONE_ORDER) { const z = ZONES[key]; label(ctx, z.label.toUpperCase(), z.x + 24, z.y + z.h / 2, 15, 'rgba(242,227,194,0.55)'); }
+  // the text never hides under the top HUD band. Clamped into the visible
+  // frame: THE SHORE's label used to clip off the bottom edge (panel round 1).
+  for (const key of ZONE_ORDER) {
+    const z = ZONES[key];
+    let sx = z.x + 24, sy = z.y + z.h / 2;
+    if (cam && view) {
+      const w = textW(ctx, z.label.toUpperCase(), 15);
+      sx = clamp(sx - cam.x, 12, view.width - w - 12) + cam.x;
+      sy = clamp(sy - cam.y, 24, view.height - 20) + cam.y;
+    }
+    label(ctx, z.label.toUpperCase(), sx, sy, 15, 'rgba(242,227,194,0.55)');
+  }
 }
 
 // ---------- world entities ----------
@@ -397,7 +443,12 @@ function drawWarden(ctx, x, y, o) {
     ctx.strokeStyle = '#7a5533'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(22, -28); ctx.stroke();
     poly(ctx, [23, -38, 27, -27, 18, -29], '#3a3a44');
   }
-  if (o.swing) { ctx.strokeStyle = 'rgba(255,240,210,0.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(10, -4, 34, -1.1, 0.9); ctx.stroke(); }
+  if (o.swing) {
+    // Two-arc slash: a wide faint sweep under a bright cutting edge, so the
+    // attack reads in a single frame (panel round 1: slash arc barely visible).
+    ctx.strokeStyle = 'rgba(255,180,90,0.35)'; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(10, -4, 38, -1.2, 1.0); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,240,210,0.95)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(10, -4, 38, -1.2, 1.0); ctx.stroke();
+  }
   ctx.restore();
 }
 function trackMovement(p, time) {
@@ -417,6 +468,46 @@ function drawPlayer(ctx, state) {
     spear: !!p.hasSpear, torch: !!(p.hasTorch || p.torchLit), torchLit: !!p.torchLit,
     hurt: (p.hurtT || 0) > 0, swing: (p.attackCooldown || 0) > PLAYER.attackCooldownSec - 0.15,
   });
+}
+function drawAmbient(ctx, state, time, darkness) {
+  // Ambient juice, render-only: the world breathes even when nothing is being
+  // fought (panel round 1: "dunia minim juice"). Every position is a pure
+  // function of time + hash, so the render stays deterministic and never
+  // touches sim state.
+  for (const s of state.structures || []) {
+    if (!s.lit || (s.kind !== KIND.CAMPFIRE && s.kind !== KIND.SIGNAL_FIRE)) continue;
+    const n = s.kind === KIND.SIGNAL_FIRE ? 10 : 6;
+    for (let i = 0; i < n; i++) {
+      const ph = (time * 0.25 + i / n + hash2(s.id || 0, i)) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.8;
+      circle(ctx, s.x + Math.sin(i * 7.3 + time * 1.5) * 14 * ph - 6, s.y - 14 - ph * 64, 1.6 + 1.4 * (1 - ph), i % 2 ? PALETTE.gold : PALETTE.ember);
+    }
+    for (let i = 0; i < 3; i++) {
+      const ph = (time * 0.12 + i / 3 + hash2(s.id || 0, 40 + i)) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.28;
+      circle(ctx, s.x + Math.sin(ph * 4 + i * 2) * 10 - 4, s.y - 40 - ph * 110, 8 + ph * 16, '#8d8d94');
+    }
+  }
+  ctx.globalAlpha = 1;
+  for (const r of state.ruins || []) {
+    if ((r.embers ?? 0) <= 0) continue;
+    for (let i = 0; i < 4; i++) {
+      const ph = (time * 0.3 + i / 4 + hash2(r.id || 0, i)) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.7;
+      circle(ctx, r.x + Math.sin(i * 5.1 + time) * 12 * ph, r.y - 8 - ph * 40, 1.5, PALETTE.ember);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // Fireflies in the green zones once the light goes: tiny gold drift.
+  if (darkness > 0.2) {
+    for (let i = 0; i < 16; i++) {
+      const gx = 80 + hash2(i, 101) * 2240, gy = 80 + hash2(i, 202) * 1640;
+      const tw = 0.35 + 0.65 * Math.abs(Math.sin(time * 1.1 + i * 2.4));
+      ctx.globalAlpha = tw * 0.75;
+      circle(ctx, gx + Math.sin(time * 0.4 + i) * 12, gy + Math.cos(time * 0.33 + i * 1.7) * 8, 1.8, '#ffe9a8');
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 function drawParticles(ctx, list) {
   for (const p of list || []) {
@@ -609,8 +700,12 @@ function drawCraftMenu(ctx, state, view) {
   const x0 = (view.width - total) / 2, y = view.height - 222;
   label(ctx, 'CRAFT — press 1–5 · C to close', view.width / 2, y - 14, 14, PALETTE.parchment, 'center', PALETTE.ink);
   keys.forEach((key, i) => {
-    const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost), ink = ok ? PALETTE.ink : '#5d574e';
-    panel(ctx, x, y, cw, ch, ok ? '#d4e8b4' : '#c9c2b4');
+    const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost), ink = ok ? PALETTE.ink : '#6b5d43';
+    // Unaffordable cards stay warm parchment, never flat grey (panel round 1:
+    // a wall of grey NEED MORE cards read as dead UI). The missing cost still
+    // reads in red, and READY cards carry a gold frame.
+    panel(ctx, x, y, cw, ch, ok ? '#d4e8b4' : '#e2d3ac');
+    if (ok) { ctx.lineWidth = 2.5; ctx.strokeStyle = PALETTE.gold; roundRect(ctx, x + 2, y + 2, cw - 4, ch - 4, 6); ctx.stroke(); }
     circle(ctx, x + 14, y + 14, 10, ok ? '#3d6b2a' : '#7d776c');
     label(ctx, String(i + 1), x + 14, y + 14, 12, PALETTE.parchment, 'center');
     label(ctx, fitText(ctx, r.name, cw - 32, 13), x + 28, y + 14, 13, ink);
@@ -621,7 +716,7 @@ function drawCraftMenu(ctx, state, view) {
       cx += 34;
     }
     wrapLines(ctx, r.desc, cw - 14, 10, 2).forEach((line, li) => label(ctx, line, x + 7, y + 58 + li * 12, 10, ink));
-    label(ctx, ok ? 'READY' : 'NEED MORE', x + cw / 2, y + 85, 11, ok ? '#2f5a20' : '#7d776c', 'center');
+    label(ctx, ok ? 'READY' : 'NEED MORE', x + cw / 2, y + 85, 11, ok ? '#2f5a20' : PALETTE.emberDeep, 'center');
   });
 }
 function drawHint(ctx, state, view) {
@@ -669,7 +764,8 @@ export function render(ctx, state, view) {
   for (const s of state.structures || []) drawStructure(ctx, s, time);
   for (const w of state.wolves || []) drawWolf(ctx, w, state);
   drawPlayer(ctx, state);
-  drawZoneLabels(ctx);
+  drawAmbient(ctx, state, time, darkness);
+  drawZoneLabels(ctx, cam, v);
   drawParticles(ctx, state.particles);
   ctx.restore();
   nightOverlay(ctx, state, cam, v, darkness);
