@@ -1763,12 +1763,12 @@ function canAfford(state, cost) {
 // the selected recipe with a keeper's note and one wide craft action, and
 // a gathered-resources strip. Layout is shared with main.js hit-testing.
 const RECIPE_META = {
-  campfire: { cat: 'WARMTH', note: 'The heart of camp. Wolves keep their distance from its light, and raw fish roasts at its edge.' },
-  torch: { cat: 'LIGHT', note: 'A wandering spark. Carry the fire with you into the pinewood dark.' },
-  spear: { cat: 'HUNT', note: 'Reach wins the fights you would otherwise trade blow for blow.' },
-  palisade: { cat: 'SHELTER', note: 'Wolves must chew through timber while you eat, mend and aim.' },
-  signalFire: { cat: 'SHELTER', note: 'The way home. Raise it before the fifth night, then light it and wait for the ship.' },
-  snare: { cat: 'TRAP', note: 'Set it by the thicket and let supper walk into camp on its own.' },
+  campfire: { cat: 'WARMTH', line: 'Keep the fire fed.', note: 'The heart of camp. Wolves keep their distance from its light, and raw fish roasts at its edge.' },
+  torch: { cat: 'LIGHT', line: 'Carry the dark with you.', note: 'A wandering spark. Carry the fire with you into the pinewood dark.' },
+  spear: { cat: 'HUNT', line: 'A fighting chance.', note: 'Reach wins the fights you would otherwise trade blow for blow.' },
+  palisade: { cat: 'SHELTER', line: 'Walls the wolves must earn.', note: 'Wolves must chew through timber while you eat, mend and aim.' },
+  signalFire: { cat: 'SHELTER', line: 'The way home.', note: 'The way home. Raise it before the fifth night, then light it and wait for the ship.' },
+  snare: { cat: 'TRAP', line: 'Let supper come to you.', note: 'Set it by the thicket and let supper walk into camp on its own.' },
 };
 export function craftLayout(view) {
   const W = Math.min(880, view.width - 24), H = Math.min(516, view.height - 24);
@@ -1822,7 +1822,7 @@ function drawCraftMenu(ctx, state, view) {
   panel(ctx, L.x, L.y, L.w, L.h);
   label(ctx, "THE WARDEN'S WORKBENCH", L.x + 28, L.y + 30, 11, PALETTE.gold);
   const selKey = keys[sel], selR = RECIPES[selKey], selOk = canAfford(state, selR.cost);
-  labelD(ctx, selR.name, L.x + 28, L.y + 58, 30, PALETTE.parchment);
+  labelD(ctx, RECIPE_META[selKey]?.line || selR.name, L.x + 28, L.y + 58, 30, PALETTE.parchment);
   label(ctx, 'THE WORLD KEEPS MOVING', L.x + L.w - 58, L.y + 30, 9.5, 'rgba(242,227,194,0.55)', 'right');
   label(ctx, '✕', L.close.x + 14, L.close.y + 14, 15, PALETTE.parchment, 'center');
   label(ctx, 'AT THE CAMPFIRE — EVERY RECIPE', L.x + 28, L.y + 90, 10, 'rgba(242,227,194,0.55)');
@@ -2086,10 +2086,12 @@ export function drawTitle(ctx, state, view) {
     items.forEach((text, i) => {
       const r = lastTitleLayout.items[i], cy = r.y + r.h / 2, isSel = i === effSel;
       if (isSel) {
-        flame(ctx, r.x + 16, cy + 7, 7, 17, PALETTE.ember); flame(ctx, r.x + 16, cy + 6, 3.5, 9, PALETTE.gold);
+        ctx.font = fontDisplay(21);
+        const twD = ctx.measureText(text).width, fx = w / 2 - twD / 2 - 24;
+        flame(ctx, fx, cy + 7, 7, 17, PALETTE.ember); flame(ctx, fx, cy + 6, 3.5, 9, PALETTE.gold);
         ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 16;
         labelD(ctx, text, w / 2, cy, 21, PALETTE.gold, 'center'); ctx.restore();
-        const tw = textW(ctx, text, 21);
+        const tw = twD;
         ctx.fillStyle = linear(ctx, w / 2 - tw / 2, 0, w / 2 + tw / 2, 0, [[0, 'rgba(255,122,47,0)'], [0.5, PALETTE.ember], [1, 'rgba(255,122,47,0)']]);
         ctx.fillRect(w / 2 - tw / 2, cy + 15, tw, 2);
       } else {

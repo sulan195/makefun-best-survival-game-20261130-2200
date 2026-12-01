@@ -98,6 +98,7 @@ function wolvesNear(state) {
 // ---------- shot mode ----------
 
 function runShot(name) {
+  if (helpEl) helpEl.style.display = 'none'; // staged frames never carry the DOM help bar (Neon R5f fix)
   const seed = parseSeed(params.get('seed'));
   const world = createWorld(seed);
   const result = stageShot(name, world);
@@ -268,7 +269,7 @@ function runGame() {
       if (screen !== SCREEN.TITLE) step(state, null, dt); // let particles fade behind the overlay
     }
     prevMouseDown = input.mouseDown;
-    if (helpEl) helpEl.style.display = state.craftMenu ? 'none' : '';
+    if (helpEl) helpEl.style.display = (state.craftMenu || screen === SCREEN.TITLE) ? 'none' : '';
     draw(now);
     requestAnimationFrame(frame);
   }
