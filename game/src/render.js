@@ -561,7 +561,7 @@ function drawDial(ctx, state, view) {
     ctx.stroke(); circle(ctx, bx, by, 6, PALETTE.gold);
   }
   const day = state.day || 1;
-  label(ctx, ph.night ? `Night ${day}` : `Day ${day} — Day`, x + 78, y + 24, 16);
+  label(ctx, ph.night ? `Night ${day}` : `Day ${day}`, x + 78, y + 24, 16);
   label(ctx, `${ph.left}s until ${ph.night ? 'dawn' : 'dusk'}`, x + 78, y + 45, 12, PALETTE.emberDeep);
 }
 function drawScore(ctx, state, view) {
