@@ -15,8 +15,9 @@ const KEYMAP = {
   KeyJ: 'attack',
   KeyC: 'craftMenu',
   Digit1: 'craft-campfire', Digit2: 'craft-torch', Digit3: 'craft-spear',
-  Digit4: 'craft-palisade', Digit5: 'craft-signalFire',
+  Digit4: 'craft-palisade', Digit5: 'craft-signalFire', Digit6: 'craft-snare',
   KeyQ: 'eat-berry', KeyF: 'eat-fish', KeyG: 'eat-cookedFish',
+  KeyH: 'eat-meat', KeyV: 'eat-cookedMeat',
   KeyM: 'mute',
 };
 
@@ -28,6 +29,7 @@ export function createInput() {
     action: false, attack: false,
     craft: null, eat: null,
     mouseX: 0, mouseY: 0, mouseDown: false,
+    placeX: null, placeY: null,
     anyKey: false, mutePressed: false, craftMenuPressed: false,
   };
 
@@ -87,10 +89,13 @@ export function createInput() {
         : pressed.has('craft-torch') ? 'torch'
         : pressed.has('craft-spear') ? 'spear'
         : pressed.has('craft-palisade') ? 'palisade'
-        : pressed.has('craft-signalFire') ? 'signalFire' : null;
+        : pressed.has('craft-signalFire') ? 'signalFire'
+        : pressed.has('craft-snare') ? 'snare' : null;
       input.eat = pressed.has('eat-berry') ? 'berry'
         : pressed.has('eat-fish') ? 'fish'
-        : pressed.has('eat-cookedFish') ? 'cookedFish' : null;
+        : pressed.has('eat-cookedFish') ? 'cookedFish'
+        : pressed.has('eat-meat') ? 'meat'
+        : pressed.has('eat-cookedMeat') ? 'cookedMeat' : null;
       input.mutePressed = pressed.has('mute');
       input.craftMenuPressed = pressed.has('craftMenu');
       pressed.clear();

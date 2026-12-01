@@ -4,7 +4,7 @@
 // otherwise the playable game runs with a title / play / over / win state machine.
 import { createWorld } from './world.js';
 import { step, autopilot } from './sim.js';
-import { render, drawTitle, drawGameOver, drawVictory, SCREEN } from './render.js';
+import { render, drawTitle, drawGameOver, drawVictory, SCREEN, camera, CAMERA_ZOOM } from './render.js';
 import { stageShot } from './shots.js';
 import { createInput } from './input.js';
 import { sfx, toggleMute, fireCrackle, isMuted } from './audio.js';
@@ -127,6 +127,10 @@ function runGame() {
   const inputCtl = createInput();
   const autoplay = params.get('autoplay') === '1';
   let state = createWorld(PLAY_SEED);
+  // Human sessions unlock the round-5 interactions (timed fishing, plots,
+  // snares, fire feeding, prey hunting, mouse placement). The headless
+  // autopilot and the staged shots never set it — their sim stays legacy.
+  if (!autoplay) state.humanDriven = true;
   let screen = SCREEN.TITLE;
   let last = performance.now();
   let lastStatusAt = 0;
@@ -136,6 +140,7 @@ function runGame() {
 
   function freshRun() {
     state = createWorld(PLAY_SEED);
+    if (!autoplay) state.humanDriven = true;
     prevWaveBannerT = 0;
     endSoundPlayed = false;
     screen = SCREEN.PLAY;
@@ -194,6 +199,14 @@ function runGame() {
       announceMute();
     }
     if (input.craftMenuPressed) state.craftMenu = !state.craftMenu;
+    // Mouse aim → world coordinates, so structure crafts land where the
+    // player points (sim validates range/terrain and falls back cleanly).
+    if (!autoplay) {
+      const wv = { width: width / CAMERA_ZOOM, height: height / CAMERA_ZOOM };
+      const cam = camera(state, wv);
+      input.placeX = cam.x + input.mouseX / CAMERA_ZOOM;
+      input.placeY = cam.y + input.mouseY / CAMERA_ZOOM;
+    }
     const control = autoplay ? autopilot(state) : input;
     step(state, control, dt);
     playInputSounds(control, dt);

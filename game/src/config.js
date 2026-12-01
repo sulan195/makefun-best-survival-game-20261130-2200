@@ -39,6 +39,8 @@ export const ITEMS = {
   fish: { name: 'Raw Fish', slot: 4, food: 10 },
   cookedFish: { name: 'Cooked Fish', slot: 5, food: 34 },
   ember: { name: 'Ember', slot: 6 },
+  meat: { name: 'Raw Meat', slot: 7, food: 8 },
+  cookedMeat: { name: 'Cooked Meat', slot: 8, food: 30 },
 };
 export const ITEM_KINDS = Object.keys(ITEMS);
 
@@ -50,6 +52,7 @@ export const RECIPES = {
   spear: { name: 'Spear', cost: { wood: 3, flint: 1 }, desc: '+damage, +reach in fights' },
   palisade: { name: 'Palisade', cost: { wood: 8 }, desc: 'A wall wolves must chew through' },
   signalFire: { name: 'Signal Fire', cost: { wood: 10, stone: 5, ember: 3 }, desc: 'Light it on night 5 to win' },
+  snare: { name: 'Snare Trap', cost: { wood: 3, flint: 1 }, desc: 'Place it — rabbits wander in, meat waits' },
 };
 
 export const WOLF = {
@@ -85,6 +88,41 @@ export const WEATHER = {
   rainNight: 3,
   rainFuelDrainPerSec: 2.2,
 };
+
+// Round 5 systems (bench tuning, Carbon 1 Dec): prey, farming, snares,
+// fishing timing, fire feeding. New fauna runs on its own RNG stream
+// (state.preyRng) so the legacy seeded sim — and its scores — never shift.
+export const PREY = {
+  kind: 'rabbit',
+  count: 6,
+  radius: 11,
+  hp: 18,
+  spookRadius: 140,
+  fleeBurstSpeed: 205,
+  fleeBurstSec: 0.85,
+  trotSpeed: 95,
+  trotSec: 0.65,
+  idleSpeed: 40,
+  idleHopSec: 0.6,
+  idlePauseSec: 1.4,
+  respawnSec: 60,
+  spawnMinCampDist: 320,
+  spawnMaxCampDist: 720,
+  respawnMinPlayerDist: 420,
+};
+export const PLOT = { count: 3, distFromCamp: 118, growthSec: 85, yieldBerries: 3, nightGrowthRate: 0.5 };
+export const SNARE = {
+  maxActive: 3,
+  armSec: 10,
+  snapRadius: 22,
+  lureRadius: 135,
+  pitySec: 50,
+  pityRange: 300,
+  durability: 3,
+};
+export const FISHING = { waitMinSec: 1.5, waitMaxSec: 4.0, windowSec: 0.8, cooldownSec: 1.0 };
+export const FUEL_PER_WOOD = 25;
+export const PLACE_RANGE = 260;
 
 // Ember palette — HUD uses the same art as the world.
 export const PALETTE = {

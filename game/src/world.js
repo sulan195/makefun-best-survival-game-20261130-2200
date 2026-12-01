@@ -1,7 +1,7 @@
 // EMBERFALL — world generation and shared state helpers.
 // Every random choice flows through the seeded RNG, so the same seed always builds the same island.
-import { WORLD, ZONES, CAMP, STRUCTURE, ITEM_KINDS, TOTAL_NIGHTS } from './config.js';
-import { RNG, clamp, dist } from './random.js';
+import { WORLD, ZONES, CAMP, STRUCTURE, ITEM_KINDS, TOTAL_NIGHTS, PREY, PLOT } from './config.js';
+import { RNG, mulberry32, clamp, dist } from './random.js';
 
 export const KIND = Object.freeze({
   PINE: 'pine',
@@ -15,6 +15,7 @@ export const KIND = Object.freeze({
   SIGNAL_FIRE: 'signalFire',
   WOLF: 'wolf',
   ALPHA: 'alpha',
+  RABBIT: 'rabbit',
 });
 
 const CAMP_CLEARANCE = 140;
@@ -251,7 +252,47 @@ function createPlayer() {
 }
 
 function createInventory() {
-  return { wood: 0, stone: 0, flint: 0, berry: 0, fish: 0, cookedFish: 0, ember: 0 };
+  return { wood: 0, stone: 0, flint: 0, berry: 0, fish: 0, cookedFish: 0, ember: 0, meat: 0, cookedMeat: 0 };
+}
+
+// ---------- round 5: prey, farm plots (separate RNG stream) ----------
+// Everything in this block draws from preyRng (mulberry32(seed ^ const)),
+// NEVER from state.rng: the legacy seeded stream decides trees, wolves and
+// gather rolls, and the verified autopilot scores ride on it staying put.
+
+export function spawnPrey(preyRng, pond, count) {
+  const out = [];
+  for (let n = 0; n < count; n++) {
+    for (let tries = 0; tries < 80; tries++) {
+      const a = preyRng.range(0, Math.PI * 2);
+      const r = preyRng.range(PREY.spawnMinCampDist, PREY.spawnMaxCampDist);
+      const x = clamp(CAMP.x + Math.cos(a) * r, 60, WORLD.width - 60);
+      const y = clamp(CAMP.y + Math.sin(a) * r, 60, WORLD.height - 60);
+      const dx = (x - pond.x) / (pond.rx + 46), dy = (y - pond.y) / (pond.ry + 46);
+      if (dx * dx + dy * dy <= 1) continue; // never in the water
+      out.push({
+        id: n + 1, kind: KIND.RABBIT, x, y, homeX: x, homeY: y,
+        hp: PREY.hp, mode: 'pause', modeT: preyRng.range(0, PREY.idlePauseSec),
+        dirX: 0, dirY: 0, hopSeed: preyRng.range(0, 100),
+      });
+      break;
+    }
+  }
+  return out;
+}
+
+// Three tilled soil patches at fixed polar offsets from the camp (Carbon's
+// deterministic placement — no RNG at all, so nothing can shift).
+function createPlots() {
+  return [25, 60, 95].map((deg, i) => {
+    const a = (deg * Math.PI) / 180;
+    return {
+      id: i + 1,
+      x: Math.round(CAMP.x + Math.cos(a) * PLOT.distFromCamp),
+      y: Math.round(CAMP.y + Math.sin(a) * PLOT.distFromCamp),
+      radius: 15, stage: 0, growth: 0,
+    };
+  });
 }
 
 export function createWorld(seed) {
@@ -261,10 +302,12 @@ export function createWorld(seed) {
   const campfire = createStarterCampfire();
   const gen = { rng, pond, placed: [{ x: campfire.x, y: campfire.y, radius: STRUCTURE.campfire.radius }] };
   const entities = generateEntities(gen);
+  const preyRng = new RNG((safeSeed ^ 0x9e3779b9) >>> 0);
 
   return {
     seed: safeSeed,
     rng,
+    preyRng,
     time: 0,
     day: 1,
     phase: 'day',
@@ -275,6 +318,11 @@ export function createWorld(seed) {
     inventory: createInventory(),
     ...entities,
     structures: [campfire],
+    prey: spawnPrey(preyRng, pond, PREY.count),
+    plots: createPlots(),
+    snares: [],
+    fishing: null,
+    preyRespawnT: 0,
     wolves: [],
     particles: [],
     popups: [],

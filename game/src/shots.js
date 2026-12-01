@@ -99,11 +99,21 @@ function stageDawn(run) {
   run.state.inventory.fish = Math.max(run.state.inventory.fish || 0, 1);
   const fishObj = run.state.objectives.find((o) => o.id === 'fish');
   if (fishObj) fishObj.progress = Math.max(fishObj.progress || 0, 1);
-  // Frame the pond, not the warden: the water + fish spots are the subject,
-  // the warden fishes at its southern edge.
+  // Round 5: the cast is LIVE in this frame — rod, line and bobber out,
+  // the bite ring gold — so fishing reads as an action, not a menu entry.
+  // (Render-only state; the sim is not stepped after staging.)
+  const p0 = run.state.player;
+  let spot = null, bestD = Infinity;
+  for (const f of run.state.fishSpots) {
+    const d = Math.hypot(f.x - p0.x, f.y - p0.y);
+    if (d < bestD) { bestD = d; spot = f; }
+  }
+  if (spot) run.state.fishing = { spot, phase: 'bite', t: 0.15, wait: 2, x: p0.x, y: p0.y };
+  // Round 5 (Opus spec E): shift the frame east — the pond's centre-east
+  // two-thirds on the left 60%, the jetty, beach and the camp path on the
+  // right, instead of the pond filling the whole frame as a plain oval.
   const pond = run.state.pond;
-  const p = run.state.player;
-  setFocus(run, (pond.x + p.x) / 2 + 60, (pond.y + p.y) / 2 - 40);
+  setFocus(run, pond.x + 170, pond.y + 70);
 }
 
 function stageNight(run) {

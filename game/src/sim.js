@@ -6,6 +6,7 @@ import {
   DAY_LENGTH_SEC,
   NIGHT_LENGTH_SEC,
   ZONES,
+  CAMP,
   PLAYER,
   ITEMS,
   RECIPES,
@@ -13,6 +14,12 @@ import {
   ALPHA,
   STRUCTURE,
   WEATHER,
+  PREY,
+  PLOT,
+  SNARE,
+  FISHING,
+  FUEL_PER_WOOD,
+  PLACE_RANGE,
 } from './config.js';
 import { clamp, dist } from './random.js';
 import { KIND, objectivesForDay, totalItems, isWarm, nearestOf, nextIdFor, logEvent } from './world.js';
@@ -345,6 +352,19 @@ function nearestUsable(state) {
   for (const f of state.fishSpots) if (f.fish > 0) consider(f, 'fishSpot', FISH_RANGE);
   for (const r of state.ruins) if (r.embers > 0) consider(r, 'ruin', GATHER_RANGE);
   for (const s of state.structures) if (isFireKind(s) && !s.lit) consider(s, 'fire', GATHER_RANGE);
+  // Round-5 interactions are human-only: the headless autopilot's verified
+  // trajectories (and scores) must never be diverted by a plot, a snare or
+  // a feedable fire standing near its path. main.js sets humanDriven.
+  if (state.humanDriven) {
+    for (const s of state.structures) {
+      if (isFireKind(s) && s.lit && s.fuel < 75 && (state.inventory.wood || 0) > 0) consider(s, 'feedFire', GATHER_RANGE);
+    }
+    for (const plot of state.plots || []) {
+      if (plot.stage === 0 && (state.inventory.berry || 0) > 0) consider(plot, 'plotPlant', GATHER_RANGE);
+      else if (plot.stage === 3) consider(plot, 'plotHarvest', GATHER_RANGE);
+    }
+    for (const snare of state.snares || []) if (snare.holds > 0) consider(snare, 'snareCollect', GATHER_RANGE);
+  }
   return best;
 }
 
@@ -396,13 +416,72 @@ function relightFire(state, fire) {
   return true;
 }
 
+function catchFish(state, spot) {
+  spot.fish -= 1;
+  giveItem(state, 'fish', spot.x, spot.y, 'Fish');
+  state.stats.fishes += 1;
+  updateObjective(state, 'fish', 1);
+}
+
+// Human fishing is a timing game (round 5): cast, wait for the bite, strike
+// inside the window. The autopilot keeps the legacy instant catch — its
+// day-3 fishing objective rides on it, and humanDriven is never set there.
+function tryFishHuman(state, spot) {
+  const p = state.player;
+  const f = state.fishing;
+  if ((state.fishingCooldown || 0) > 0) return false;
+  if (f && f.spot === spot) {
+    if (f.phase === 'bite') {
+      state.fishing = null;
+      catchFish(state, spot);
+      return true;
+    }
+    // Struck during the wait: the cast is blown.
+    state.fishing = null;
+    state.fishingCooldown = FISHING.cooldownSec;
+    popup(state, p.x, p.y - 30, 'Too early — it bolts!', COLORS.bad);
+    return true;
+  }
+  state.fishing = {
+    spot, phase: 'wait', t: 0,
+    wait: state.preyRng.range(FISHING.waitMinSec, FISHING.waitMaxSec),
+    x: p.x, y: p.y,
+  };
+  popup(state, p.x, p.y - 30, 'Cast… wait for the bite', COLORS.text);
+  return true;
+}
+
+function updateFishing(state, dt) {
+  state.fishingCooldown = Math.max(0, (state.fishingCooldown || 0) - dt);
+  const f = state.fishing;
+  if (!f) return;
+  const p = state.player;
+  if (dist(p.x, p.y, f.x, f.y) > 8 || (f.spot.fish || 0) <= 0) {
+    state.fishing = null; // walked away (or the spot ran dry): reel in
+    return;
+  }
+  f.t += dt;
+  if (f.phase === 'wait' && f.t >= f.wait) {
+    f.phase = 'bite';
+    f.t = 0;
+    popup(state, f.spot.x, f.spot.y - 26, 'BITE!', COLORS.good);
+  } else if (f.phase === 'bite' && f.t > FISHING.windowSec) {
+    state.fishing = null;
+    state.fishingCooldown = FISHING.cooldownSec;
+    popup(state, p.x, p.y - 30, 'It slipped away…', COLORS.bad);
+  }
+}
+
 // Returns true when the action was spent (so the cooldown applies).
 function tryGather(state) {
   const found = nearestUsable(state);
   if (!found) return false;
   const { entity, type } = found;
   if (type === 'fire') return relightFire(state, entity);
-  if (!hasRoom(state)) {
+  if (type === 'fishSpot' && state.humanDriven) return tryFishHuman(state, entity);
+  // Feeding a fire and planting a berry SPEND items — a full pack must not
+  // block the two actions that free space up.
+  if (type !== 'feedFire' && type !== 'plotPlant' && !hasRoom(state)) {
     popup(state, state.player.x, state.player.y - 30, 'Inventory full', COLORS.bad);
     return false;
   }
@@ -412,15 +491,45 @@ function tryGather(state) {
     entity.berries -= 1;
     giveItem(state, 'berry', entity.x, entity.y, 'Berries');
   } else if (type === 'fishSpot') {
-    entity.fish -= 1;
-    giveItem(state, 'fish', entity.x, entity.y, 'Fish');
-    state.stats.fishes += 1;
-    updateObjective(state, 'fish', 1);
+    catchFish(state, entity);
   } else if (type === 'ruin') {
     entity.embers -= 1;
     giveItem(state, 'ember', entity.x, entity.y, 'Ember');
     burst(state, entity.x, entity.y, 6, COLORS.spark, 80);
     updateObjective(state, 'ember', 1);
+  } else if (type === 'feedFire') {
+    state.inventory.wood -= 1;
+    entity.fuel = Math.min(STRUCTURE[entity.kind].maxFuel, entity.fuel + FUEL_PER_WOOD);
+    burst(state, entity.x, entity.y, 8, COLORS.spark, 90);
+    popup(state, entity.x, entity.y - 30, `Fed the fire +${FUEL_PER_WOOD}`, COLORS.good);
+  } else if (type === 'plotPlant') {
+    state.inventory.berry -= 1;
+    entity.stage = 1;
+    entity.growth = 0;
+    popup(state, entity.x, entity.y - 24, 'Planted berries', COLORS.good);
+    logEvent(state, 'Berries planted in the tilled soil.');
+  } else if (type === 'plotHarvest') {
+    const room = PLAYER.carryCapacity - totalItems(state);
+    const n = Math.min(PLOT.yieldBerries, room);
+    state.inventory.berry += n;
+    state.gathered += n;
+    state.score += 10 * n;
+    entity.stage = 0;
+    entity.growth = 0;
+    popup(state, entity.x, entity.y - 24, `+${n} Berries`, COLORS.good, 'gather:berry');
+    logEvent(state, 'Harvested the berry plot.');
+  } else if (type === 'snareCollect') {
+    entity.holds = 0;
+    entity.uses = (entity.uses || 0) + 1;
+    giveItem(state, 'meat', entity.x, entity.y, 'Meat');
+    if (entity.uses >= SNARE.durability) {
+      state.snares = state.snares.filter((s) => s !== entity);
+      logEvent(state, 'The worn snare snaps apart.');
+    } else {
+      entity.state = 'arming';
+      entity.timer = SNARE.armSec;
+      entity.armedFor = 0;
+    }
   }
   return true;
 }
@@ -452,12 +561,41 @@ function tryAttack(state) {
   p.swingT = 0.2;
   const target = nearestOf(state.wolves, p.x, p.y);
   if (!target || target.dist > attackRangeFor(p)) {
+    // Human-only: a swing that finds no wolf can still take a rabbit —
+    // hunting. The autopilot's swings stay wolf-only, byte for byte.
+    if (state.humanDriven && state.prey && state.prey.length) {
+      const prey = nearestOf(state.prey, p.x, p.y);
+      if (prey && prey.dist <= attackRangeFor(p)) {
+        p.attackCooldown = PLAYER.attackCooldownSec;
+        p.facing = prey.entity.x < p.x ? -1 : 1;
+        damagePrey(state, prey.entity, p.hasSpear ? PLAYER.attackDamageSpear : PLAYER.attackDamage);
+        return;
+      }
+    }
     p.attackCooldown = WHIFF_COOLDOWN;
     return;
   }
   p.attackCooldown = PLAYER.attackCooldownSec;
   p.facing = target.entity.x < p.x ? -1 : 1;
   damageWolf(state, target.entity, p.hasSpear ? PLAYER.attackDamageSpear : PLAYER.attackDamage);
+}
+
+function damagePrey(state, prey, damage) {
+  prey.hp -= damage;
+  prey.mode = 'flee';
+  prey.modeT = PREY.fleeBurstSec;
+  const d = dist(prey.x, prey.y, state.player.x, state.player.y) || 1;
+  prey.dirX = (prey.x - state.player.x) / d;
+  prey.dirY = (prey.y - state.player.y) / d;
+  burst(state, prey.x, prey.y, 5, COLORS.bad, 110);
+  if (prey.hp > 0) return;
+  state.prey = state.prey.filter((r) => r !== prey);
+  if (hasRoom(state)) {
+    giveItem(state, 'meat', prey.x, prey.y, 'Meat');
+  } else {
+    popup(state, prey.x, prey.y - 20, 'Pack full — meat lost', COLORS.bad);
+  }
+  logEvent(state, 'A rabbit is taken.');
 }
 
 // ---------- crafting, eating, cooking, fuel ----------
@@ -474,7 +612,26 @@ function findBuildSpot(state) {
   return null;
 }
 
-function tryCraft(state, kind) {
+// Human placement (round 5): the player aims with the mouse — main.js
+// converts it to world coordinates on the input. A valid aimed spot (near
+// the warden, on land, clear of blockers) wins; anything else falls back
+// to the legacy auto-spot the autopilot and tests rely on.
+function placementSpot(state, input) {
+  const p = state.player;
+  if (!input || !Number.isFinite(input.placeX) || !Number.isFinite(input.placeY)) return null;
+  const x = input.placeX, y = input.placeY;
+  if (dist(p.x, p.y, x, y) > PLACE_RANGE) return null;
+  if (x < 40 || y < 40 || x > WORLD.width - 40 || y > WORLD.height - 40) return null;
+  if (state.pond) {
+    const dx = (x - state.pond.x) / (state.pond.rx + 12), dy = (y - state.pond.y) / (state.pond.ry + 12);
+    if (dx * dx + dy * dy <= 1) return null;
+  }
+  const blockers = [...state.structures, ...state.trees, ...state.rocks, ...(state.snares || [])];
+  if (blockers.some((e) => dist(e.x, e.y, x, y) < BUILD_CLEARANCE)) return null;
+  return { x, y };
+}
+
+function tryCraft(state, kind, input) {
   const p = state.player;
   const recipe = RECIPES[kind];
   if (!recipe) {
@@ -485,14 +642,19 @@ function tryCraft(state, kind) {
     popup(state, p.x, p.y - 30, 'Already crafted', COLORS.bad);
     return;
   }
+  if (kind === 'snare' && (state.snares || []).length >= SNARE.maxActive) {
+    popup(state, p.x, p.y - 30, 'Three snares already set', COLORS.bad);
+    return;
+  }
   const missing = missingCost(state, recipe.cost);
   if (missing.length) {
     popup(state, p.x, p.y - 30, `Need ${missing.join(', ')}`, COLORS.bad);
     return;
   }
   const isStructure = Boolean(STRUCTURE[kind]);
-  const spot = isStructure ? findBuildSpot(state) : null;
-  if (isStructure && !spot) {
+  const isSnare = kind === 'snare';
+  const spot = isStructure || isSnare ? placementSpot(state, input) || findBuildSpot(state) : null;
+  if ((isStructure || isSnare) && !spot) {
     popup(state, p.x, p.y - 30, 'No room to build here', COLORS.bad);
     return;
   }
@@ -500,7 +662,15 @@ function tryCraft(state, kind) {
   state.crafted += 1;
   state.stats.crafts += 1;
   state.score += 25;
-  if (isStructure) {
+  if (isSnare) {
+    state.snares = state.snares || [];
+    state.snares.push({
+      id: nextIdFor(state.snares), kind: 'snare', x: spot.x, y: spot.y, radius: 14,
+      state: 'arming', timer: SNARE.armSec, armedFor: 0, holds: 0, uses: 0,
+    });
+    burst(state, spot.x, spot.y, 8, COLORS.wood, 90);
+    logEvent(state, 'A snare trap is set.');
+  } else if (isStructure) {
     state.structures.push({
       id: nextIdFor(state.structures),
       kind,
@@ -547,18 +717,28 @@ function cookNearFire(state, dt) {
   const p = state.player;
   if (state.cookTimer === undefined) state.cookTimer = 0;
   const nearFire = state.structures.some((s) => isHeatSource(s) && dist(s.x, s.y, p.x, p.y) <= COOK_RANGE);
-  if (!nearFire || (state.inventory.fish || 0) <= 0) {
+  // One cooking flow for everything raw (round 5: meat joins fish). Fish
+  // cooks first — the day-3 objective counts it. The autopilot never holds
+  // meat, so its cooking behaviour is unchanged.
+  const raw = (state.inventory.fish || 0) > 0 ? 'fish' : (state.inventory.meat || 0) > 0 ? 'meat' : null;
+  if (!nearFire || !raw) {
     state.cookTimer = 0;
     return;
   }
   state.cookTimer += dt;
   if (state.cookTimer < COOK_SECONDS) return;
   state.cookTimer = 0;
-  state.inventory.fish -= 1;
-  state.inventory.cookedFish += 1;
+  if (raw === 'fish') {
+    state.inventory.fish -= 1;
+    state.inventory.cookedFish += 1;
+    popup(state, p.x, p.y - 30, '+1 Cooked Fish', COLORS.good);
+    updateObjective(state, 'cook', 1);
+  } else {
+    state.inventory.meat -= 1;
+    state.inventory.cookedMeat += 1;
+    popup(state, p.x, p.y - 30, '+1 Cooked Meat', COLORS.good);
+  }
   state.stats.cooks += 1;
-  popup(state, p.x, p.y - 30, '+1 Cooked Fish', COLORS.good);
-  updateObjective(state, 'cook', 1);
 }
 
 function burnFuel(state, dt) {
@@ -673,6 +853,134 @@ function updateWolves(state, dt) {
   }
 }
 
+// ---------- round 5: prey, snares, plots ----------
+// All randomness here flows through state.preyRng — never state.rng — so
+// the legacy seeded stream (wolves, gather rolls, verified scores) is
+// untouched. Prey are invisible to wolf AI and to the autopilot: they are
+// never obstacles, never targets, never objectives.
+
+function updatePrey(state, dt) {
+  if (!state.prey) return;
+  const p = state.player;
+  const rng = state.preyRng;
+  for (const r of state.prey) {
+    r.modeT -= dt;
+    const dPlayer = dist(r.x, r.y, p.x, p.y);
+    if (dPlayer < PREY.spookRadius && r.mode !== 'flee' && r.mode !== 'trot') {
+      r.mode = 'flee';
+      r.modeT = PREY.fleeBurstSec;
+      const d = dPlayer || 1;
+      const jitter = rng.range(-0.4, 0.4);
+      const ca = Math.cos(jitter), sa = Math.sin(jitter);
+      const ax = (r.x - p.x) / d, ay = (r.y - p.y) / d;
+      r.dirX = ax * ca - ay * sa;
+      r.dirY = ax * sa + ay * ca;
+    }
+    if (r.modeT <= 0) {
+      if (r.mode === 'flee') { r.mode = 'trot'; r.modeT = PREY.trotSec; }
+      else if (r.mode === 'trot') { r.mode = 'pause'; r.modeT = PREY.idlePauseSec * rng.range(0.6, 1.4); }
+      else if (r.mode === 'pause') {
+        r.mode = 'hop';
+        r.modeT = PREY.idleHopSec * rng.range(0.7, 1.3);
+        // Wander, but drift home when far out so the thicket keeps its game.
+        const dHome = dist(r.x, r.y, r.homeX, r.homeY);
+        let a = rng.range(0, Math.PI * 2);
+        if (dHome > 240) a = Math.atan2(r.homeY - r.y, r.homeX - r.x) + rng.range(-0.6, 0.6);
+        r.dirX = Math.cos(a);
+        r.dirY = Math.sin(a);
+      } else { r.mode = 'pause'; r.modeT = PREY.idlePauseSec * rng.range(0.6, 1.4); }
+    }
+    let speed = 0;
+    if (r.mode === 'flee') speed = PREY.fleeBurstSpeed;
+    else if (r.mode === 'trot') speed = PREY.trotSpeed;
+    else if (r.mode === 'hop') {
+      speed = PREY.idleSpeed;
+      // An armed snare smells of bait: idle hops bend toward it.
+      const snare = (state.snares || []).find((s) => s.state === 'armed' && dist(s.x, s.y, r.x, r.y) < SNARE.lureRadius);
+      if (snare) {
+        const d = dist(snare.x, snare.y, r.x, r.y) || 1;
+        r.dirX = r.dirX * 0.5 + ((snare.x - r.x) / d) * 0.5;
+        r.dirY = r.dirY * 0.5 + ((snare.y - r.y) / d) * 0.5;
+        const n = Math.hypot(r.dirX, r.dirY) || 1;
+        r.dirX /= n; r.dirY /= n;
+      }
+    }
+    if (speed > 0) {
+      r.x = clamp(r.x + r.dirX * speed * dt, 30, WORLD.width - 30);
+      r.y = clamp(r.y + r.dirY * speed * dt, 30, WORLD.height - 30);
+      resolvePond(r, state.pond, PREY.radius);
+      r.facing = r.dirX < 0 ? -1 : r.dirX > 0 ? 1 : r.facing || 1;
+    }
+  }
+  // Slow respawn keeps the island stocked without ever crowding it.
+  state.preyRespawnT = (state.preyRespawnT || 0) + dt;
+  if (state.prey.length < PREY.count && state.preyRespawnT >= PREY.respawnSec) {
+    state.preyRespawnT = 0;
+    const born = spawnPreyAt(state);
+    if (born) state.prey.push(born);
+  }
+}
+
+function spawnPreyAt(state) {
+  const rng = state.preyRng;
+  const p = state.player;
+  for (let tries = 0; tries < 40; tries++) {
+    const a = rng.range(0, Math.PI * 2);
+    const r = rng.range(PREY.spawnMinCampDist, PREY.spawnMaxCampDist);
+    const x = clamp(CAMP.x + Math.cos(a) * r, 60, WORLD.width - 60);
+    const y = clamp(CAMP.y + Math.sin(a) * r, 60, WORLD.height - 60);
+    if (dist(x, y, p.x, p.y) < PREY.respawnMinPlayerDist) continue;
+    const pond = state.pond;
+    const dx = (x - pond.x) / (pond.rx + 46), dy = (y - pond.y) / (pond.ry + 46);
+    if (dx * dx + dy * dy <= 1) continue;
+    const id = state.prey.reduce((m, q) => Math.max(m, q.id || 0), 0) + 1;
+    return {
+      id, kind: KIND.RABBIT, x, y, homeX: x, homeY: y, hp: PREY.hp,
+      mode: 'pause', modeT: rng.range(0, PREY.idlePauseSec), dirX: 0, dirY: 0, hopSeed: rng.range(0, 100),
+    };
+  }
+  return null;
+}
+
+function updateSnares(state, dt) {
+  if (!state.snares) return;
+  const p = state.player;
+  for (const s of state.snares) {
+    if (s.state === 'arming') {
+      s.timer -= dt;
+      if (s.timer <= 0) { s.state = 'armed'; s.armedFor = 0; }
+      continue;
+    }
+    if (s.state !== 'armed') continue;
+    s.armedFor += dt;
+    let caught = null;
+    for (const r of state.prey || []) {
+      if (dist(r.x, r.y, s.x, s.y) <= SNARE.snapRadius) { caught = r; break; }
+    }
+    if (!caught && s.armedFor >= SNARE.pitySec && dist(p.x, p.y, s.x, s.y) > 120) {
+      const near = nearestOf(state.prey || [], s.x, s.y);
+      if (near && near.dist <= SNARE.pityRange) caught = near.entity;
+    }
+    if (caught) {
+      state.prey = state.prey.filter((r) => r !== caught);
+      s.state = 'sprung';
+      s.holds = 1;
+      popup(state, s.x, s.y - 22, 'The snare snaps shut!', COLORS.good);
+      logEvent(state, 'A snare caught a rabbit.');
+    }
+  }
+}
+
+function updatePlots(state, dt) {
+  if (!state.plots) return;
+  const rate = state.phase === 'night' ? PLOT.nightGrowthRate : 1;
+  for (const plot of state.plots) {
+    if (plot.stage !== 1 && plot.stage !== 2) continue;
+    plot.growth += dt * rate;
+    plot.stage = plot.growth >= PLOT.growthSec ? 3 : plot.growth >= PLOT.growthSec * 0.4 ? 2 : 1;
+  }
+}
+
 // ---------- effects ----------
 
 function updateEffects(state, dt) {
@@ -714,11 +1022,15 @@ export function step(state, input, dt) {
   state.actionCooldown = Math.max(0, (state.actionCooldown || 0) - frame);
   if (inp.action && state.actionCooldown <= 0 && tryGather(state)) state.actionCooldown = ACTION_COOLDOWN;
   if (inp.attack && state.player.attackCooldown <= 0) tryAttack(state);
-  if (inp.craft) tryCraft(state, inp.craft);
+  if (inp.craft) tryCraft(state, inp.craft, inp);
   if (inp.eat) tryEat(state, inp.eat);
   cookNearFire(state, frame);
   burnFuel(state, frame);
   updateWolves(state, frame);
+  updatePrey(state, frame);
+  updateSnares(state, frame);
+  updatePlots(state, frame);
+  updateFishing(state, frame);
   updateEffects(state, frame);
   return state;
 }
