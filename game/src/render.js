@@ -1471,10 +1471,11 @@ function paintMinimapBase(ctx, state) {
     ctx.fillStyle = '#7d9aa0';
     ctx.beginPath(); ctx.ellipse(ox + state.pond.x * sc, oy + state.pond.y * (120 / WORLD.height), state.pond.rx * sc, state.pond.ry * (120 / WORLD.height), 0, 0, TAU); ctx.fill();
   }
-  // Compass rose.
-  const cxp = ox + 148, cyp = oy + 13;
-  poly(ctx, [cxp, cyp - 7, cxp + 2, cyp, cxp, cyp + 7, cxp - 2, cyp], PALETTE.ink);
-  label(ctx, 'N', cxp, cyp - 11, 7, PALETTE.ink, 'center');
+  // Compass rose (kept fully inside the parchment: at oy+13 the 'N'
+  // poked 2px over the map's top frame — perfection pass 2 Dec).
+  const cxp = ox + 146, cyp = oy + 18;
+  poly(ctx, [cxp, cyp - 6, cxp + 2, cyp, cxp, cyp + 6, cxp - 2, cyp], PALETTE.ink);
+  label(ctx, 'N', cxp, cyp - 12, 7, PALETTE.ink, 'center');
 }
 function drawMinimap(ctx, state, view, time) {
   if (!state.player) return;
@@ -2000,11 +2001,21 @@ export function drawTitle(ctx, state, view) {
   const mx = w * 0.865, my = h * 0.19;
   ctx.fillStyle = radial(ctx, mx, my, 100, [[0, 'rgba(242,227,194,0.35)'], [1, 'rgba(242,227,194,0)']]);
   ctx.fillRect(mx - 100, my - 100, 200, 200);
+  // True open crescent as a two-arc path (Neon, R5h delta: even-odd
+  // fills the bite circle's outer sliver too and reads as a ring "O").
+  // Outer rim from the lower intersection over the left side to the
+  // upper intersection, then back along the bite circle's own rim.
+  const MR = 34, BX = 15, BY = -8, BR = 27;
+  const bd = Math.hypot(BX, BY), ba = (MR * MR - BR * BR + bd * bd) / (2 * bd);
+  const bh = Math.sqrt(Math.max(0, MR * MR - ba * ba)), bux = BX / bd, buy = BY / bd;
+  const q1x = ba * bux + bh * -buy, q1y = ba * buy + bh * bux;
+  const q2x = ba * bux - bh * -buy, q2y = ba * buy - bh * bux;
   ctx.beginPath();
-  ctx.arc(mx, my, 34, 0, Math.PI * 2);
-  ctx.arc(mx + 13, my - 8, 30, 0, Math.PI * 2);
+  ctx.arc(mx, my, MR, Math.atan2(q2y, q2x), Math.atan2(q1y, q1x), true);
+  ctx.arc(mx + BX, my + BY, BR, Math.atan2(q1y - BY, q1x - BX), Math.atan2(q2y - BY, q2x - BX), false);
+  ctx.closePath();
   ctx.fillStyle = PALETTE.parchment;
-  ctx.fill('evenodd');
+  ctx.fill();
   const ground = h * 0.74;
   hill(ctx, w, h, ground - 30, 40, 0.004, '#1e2335'); hill(ctx, w, h, ground, 18, 0.009, '#121a18');
   for (let i = 0; i < 11; i++) {
@@ -2057,7 +2068,9 @@ export function drawTitle(ctx, state, view) {
   ctx.fillStyle = linear(ctx, w / 2 - ruleW / 2, 0, w / 2 + ruleW / 2, 0, [[0, 'rgba(255,122,47,0)'], [0.5, PALETTE.ember], [1, 'rgba(255,122,47,0)']]);
   ctx.fillRect(w / 2 - ruleW / 2, ruleY, ruleW, 2);
   flame(ctx, w / 2, ruleY + 6, 5.5, 13 + Math.sin(t * 5 + 2) * 1.2, PALETTE.ember);
-  label(ctx, HOOK, w / 2, subY + 52, fitSize(ctx, HOOK, 17, w - 60), PALETTE.parchment, 'center', 'rgba(13,21,38,0.85)');
+  // The hook line is drawn only on the main page: the How panel's top
+  // edge sits exactly on its baseline and sliced it in half (2 Dec pass).
+  if ((state?.menu?.page || 'main') === 'main') label(ctx, HOOK, w / 2, subY + 52, fitSize(ctx, HOOK, 17, w - 60), PALETTE.parchment, 'center', 'rgba(13,21,38,0.85)');
   // R5e title menu (user, 2 Dec): NO boxes. The choices are written on the
   // scene itself — serif lines over the painted dusk, the chosen one lit by
   // a flame marker and an ember underline. Geometry is cached for main.js
