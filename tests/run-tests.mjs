@@ -286,7 +286,7 @@ test('shots: every scene frames a different camera focus (panel round 2)', () =>
       const a = foci[keys[i]], b = foci[keys[j]];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       // >50px: the round-2 bug was four player-centred cameras whose foci
-      // sat 24px apart (dawn vs night); the round-3 foci sit 62px+ apart.
+      // sat 24px apart (dawn vs night); the round-3c foci sit 180px+ apart.
       assert.ok(d > 50, `${keys[i]} vs ${keys[j]} cameras differ by ${Math.round(d)}px`);
     }
   }
@@ -407,4 +407,76 @@ test('render: a staged finale frame renders byte-identically twice (round 3b det
   render(shotA, world, { width: 1280, height: 720 });
   render(shotB, world, { width: 1280, height: 720 });
   assert.equal(JSON.stringify(shotA.calls), JSON.stringify(shotB.calls), 'identical draw-call log across renders');
+});
+
+// ---------- round 3c: re-framed screenshots across biomes (AI Studio R3) ----------
+
+test('shots: R3c dawn is a day-3 shore fishing frame, not the ruins crossroads (AI Studio R3)', () => {
+  const world = createWorld(1);
+  stageShot('dawn', world);
+  assert.equal(world.day, 3);
+  assert.equal(world.phase, 'day');
+  // Warden at the pond edge, camera on the shore.
+  const pond = world.pond;
+  assert.ok(Math.hypot(world.player.x - pond.x, world.player.y - pond.y) < 320, `warden ${Math.round(Math.hypot(world.player.x - pond.x, world.player.y - pond.y))}px from the pond centre`);
+  assert.ok(world.cameraFocus.x >= 80 && world.cameraFocus.x <= 980, 'focus in the shore x-range');
+  assert.ok(world.cameraFocus.y >= 1020 && world.cameraFocus.y <= 1720, 'focus in the shore y-range');
+  const fishObj = world.objectives.find((o) => o.id === 'fish');
+  assert.ok(fishObj && fishObj.progress >= 1, 'fishing in progress (1/3 fish)');
+});
+
+test('shots: R3c build is a day-2 pinewood frame (AI Studio R3)', () => {
+  const world = createWorld(1);
+  stageShot('build', world);
+  assert.equal(world.day, 2);
+  assert.equal(world.phase, 'day');
+  assert.equal(world.craftMenu, true, 'craft menu open');
+  const p = world.player;
+  assert.ok(p.x > 80 && p.x < 980 && p.y > 80 && p.y < 780, `warden working in the pinewood at (${Math.round(p.x)},${Math.round(p.y)})`);
+  const f = world.cameraFocus;
+  assert.ok(f.x > 80 && f.x < 980 && f.y > 80 && f.y < 780, 'camera in the pinewood');
+  assert.ok(!(f.x >= 980 && f.x <= 1420 && f.y >= 680 && f.y <= 1120), 'focus outside the ruins rect');
+});
+
+test('shots: R3c night centres the duel on the warden at the lit campfire (AI Studio R3)', () => {
+  const world = createWorld(1);
+  stageShot('night', world);
+  assert.equal(world.day, 3);
+  assert.equal(world.phase, 'night');
+  const f = world.cameraFocus;
+  // Focus on the warden: the duel sits at screen centre, not a dark corner.
+  assert.ok(Math.hypot(f.x - world.player.x, f.y - world.player.y) < 10, 'focus on the warden');
+  // The second campfire beside the duel is lit, so the fire is the light centre.
+  const fire2 = world.structures.find((s) => s.kind === KIND.CAMPFIRE && s.id !== 1);
+  assert.ok(fire2 && fire2.lit, 'second campfire lit beside the duel');
+  assert.ok(Math.hypot(fire2.x - world.player.x, fire2.y - world.player.y) < 120, 'duel beside the fire');
+  // Wolves in melee range: the duel is on, not an empty fire.
+  assert.ok(world.wolves.some((w) => Math.hypot(w.x - world.player.x, w.y - world.player.y) < 60), 'a wolf in melee range');
+});
+
+test('shots: R3c finale tightens the duel — Grey Maw close and central (AI Studio R3)', () => {
+  const world = createWorld(1);
+  stageShot('finale', world);
+  assert.equal(world.day, 5);
+  assert.equal(world.phase, 'night');
+  const alpha = world.wolves.find((w) => w.kind === KIND.ALPHA);
+  assert.ok(alpha, 'Grey Maw present');
+  const d = Math.hypot(alpha.x - world.player.x, alpha.y - world.player.y);
+  assert.ok(d < 160, `Grey Maw ${Math.round(d)}px from the warden — close duel`);
+  assert.equal(alpha.hp, 220, 'Grey Maw at full HP');
+  const mid = { x: (world.player.x + alpha.x) / 2, y: (world.player.y + alpha.y) / 2 - 30 };
+  assert.ok(Math.hypot(world.cameraFocus.x - mid.x, world.cameraFocus.y - mid.y) < 5, 'focus on the duel midpoint');
+  const sig = world.structures.find((s) => s.kind === KIND.SIGNAL_FIRE);
+  assert.ok(sig && sig.lit, 'signal fire lit in the frame');
+});
+
+test('render: night frames paint no stars on the terrain (AI Studio R3)', () => {
+  const world = createWorld(1);
+  stageShot('night', world);
+  const ctx = recordingCtx();
+  render(ctx, world, { width: 1280, height: 720 });
+  assert.ok(ctx.calls.length > 0, 'frame rendered');
+  // The top-down camera shows no sky: screen-space stars used to land on
+  // terrain and read as snow/dust/noise. The star colour must never be painted.
+  assert.ok(!ctx.fills.has('#e8ecff'), 'no star colour painted on a night frame');
 });

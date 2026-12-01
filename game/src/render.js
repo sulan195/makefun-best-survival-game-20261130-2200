@@ -727,17 +727,11 @@ function nightOverlay(ctx, state, cam, view, darkness) {
   ctx.fillRect(0, 0, view.width, view.height);
   if (darkness <= 0.01) return;
   ctx.fillStyle = `rgba(13,21,38,${darkness.toFixed(3)})`; ctx.fillRect(0, 0, view.width, view.height);
-  // Stars once the light goes: deterministic screen-space positions, so the
-  // same frozen frame always paints the same sky.
-  if (darkness > 0.12) {
-    for (let i = 0; i < 70; i++) {
-      const sx = hash2(i, 601) * view.width, sy = hash2(i, 602) * view.height * 0.6;
-      const tw = 0.25 + 0.55 * Math.abs(Math.sin(time * 1.7 + i * 2.1));
-      ctx.globalAlpha = tw * Math.min(1, darkness * 1.8);
-      circle(ctx, sx, sy, hash2(i, 603) < 0.15 ? 1.8 : 1.1, '#e8ecff');
-    }
-    ctx.globalAlpha = 1;
-  }
+  // Stars: REMOVED in round 3c (AI Studio R3). The old code painted
+  // deterministic screen-space stars across the top 60% of the frame — but
+  // this camera is top-down, so there is no sky in frame and the stars
+  // landed on terrain, reading as snow/dust/noise. Night frames keep the
+  // darkness, vignette, fire glow and eye glows; nothing here needs a sky.
   const k = darkness / 0.72;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const s of state.structures || []) {

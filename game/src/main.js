@@ -21,9 +21,9 @@ const SETTLE_DELAY_MS = 50;
 const SOUND_GAP = { chop: 0.3, hit: 0.25, craft: 0.3, eat: 0.3 };
 
 const SHOT_DESCRIPTIONS = {
-  dawn: 'Dawn on Cinder Isle: the warden chops pine and gathers berries in the morning light.',
-  night: 'Night 1: wolves close on the campfire and the warden fights in the firelight.',
-  build: 'Building camp: the craft menu is open over the campfires and structures.',
+  dawn: 'Day 3 dawn at the shore: the warden fishes at the pond edge in the morning light.',
+  night: 'Night 3: wolves close on the lit campfire and the warden fights in the firelight.',
+  build: 'Crafting in the pinewood: the craft menu is open over the warden at work.',
   storm: 'Night 3: cold rain falls, the fire fights to stay lit and wolves circle.',
 };
 
