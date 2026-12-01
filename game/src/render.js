@@ -182,10 +182,10 @@ const DECOR_PLAN = [
   ['fern', 'pinewood', 46, 0], ['blob', 'pinewood', 18, 0], ['mushroom', 'pinewood', 22, 0],
   ['log', 'pinewood', 7, 1], ['stumpD', 'pinewood', 12, 0], ['sapling', 'pinewood', 16, 0], ['boulder', 'pinewood', 8, 0],
   ['bramble', 'thicket', 26, 0], ['flowers', 'thicket', 55, 1], ['grassclump', 'thicket', 50, 0],
-  ['scree', 'quarry', 14, 1], ['slab', 'quarry', 18, 1], ['rubble', 'quarry', 12, 1], ['shrubDry', 'quarry', 16, 0],
+  ['scree', 'quarry', 22, 1], ['slab', 'quarry', 24, 1], ['rubble', 'quarry', 12, 1], ['shrubDry', 'quarry', 20, 0],
   ['grassclump', 'shore', 40, 0], ['driftwood', 'shore', 10, 1], ['lichenRock', 'shore', 7, 0],
-  ['drum', 'ruins', 9, 0], ['wallfrag', 'ruins', 10, 0], ['flagstone', 'ruins', 5, 1],
-  ['scorch', 'ruins', 8, 1], ['stake', 'ruins', 12, 0], ['vent', 'ruins', 5, 0], ['bones', 'ruins', 4, 1],
+  ['drum', 'ruins', 9, 0], ['wallfrag', 'ruins', 14, 0], ['flagstone', 'ruins', 5, 1],
+  ['scorch', 'ruins', 8, 1], ['stake', 'ruins', 12, 0], ['vent', 'ruins', 5, 0], ['bones', 'ruins', 4, 1], ['fern', 'ruins', 18, 0], ['bramble', 'ruins', 12, 0],
   ['grassclump', null, 125, 0], ['flowers', null, 30, 1], ['rockSmall', null, 28, 0], ['shrub', null, 32, 0], ['sapling', null, 8, 0], ['bramble', null, 16, 0], ['boulder', 'quarry', 6, 0],
 ];
 function decorFor(state) {
@@ -554,7 +554,7 @@ function paintPondShore(ctx, pond) {
   pondPath(ctx, pond, 1.13); ctx.fillStyle = SAND; ctx.fill();
   pondPath(ctx, pond, 1.095); ctx.fillStyle = '#bfae84'; ctx.fill();
   pondPath(ctx, pond, 1.06); ctx.fillStyle = '#cdbd92'; ctx.fill();
-  pondPath(ctx, pond, 1.035); ctx.fillStyle = '#8c7f60'; ctx.fill();
+  pondPath(ctx, pond, 1.035); ctx.fillStyle = '#a5906a'; ctx.fill();
   // Submerged stones in the shelf band (seen through the water gradient).
   for (let i = 0; i < 16; i++) {
     const a = hash2(i, 71) * TAU, k = 0.86 + hash2(i, 73) * 0.1;
@@ -772,13 +772,16 @@ function drawPond(ctx, pond, time) {
   ctx.restore();
   // The jetty: a plank finger from the east bank — the fishing stage. Its
   // east end now lands ON the sand (Neon R5: it floated, detached).
-  ctx.save(); ctx.translate(pond.x + pond.rx * 0.80, pond.y - 8); ctx.rotate(0.06);
-  shadow(ctx, 0, 10, 40);
-  for (let i = 0; i < 13; i++) {
+  ctx.save(); ctx.translate(pond.x + pond.rx * 0.84, pond.y - 8); ctx.rotate(0.06);
+  shadow(ctx, 0, 10, 44);
+  // The last planks rest on dry sand, with a sand mound under the end —
+  // the jetty is visibly planted, not hovering over the waterline.
+  ctx.fillStyle = '#c9b586'; ctx.beginPath(); ctx.ellipse(58, 6, 26, 10, 0, 0, TAU); ctx.fill();
+  for (let i = 0; i < 15; i++) {
     ctx.fillStyle = i % 2 ? '#7d5e3e' : '#6e5236';
-    ctx.fillRect(-66 + i * 9, -12, 8, 24);
+    ctx.fillRect(-70 + i * 9, -12, 8, 24);
   }
-  for (const px of [-60, 44]) for (const py of [-12, 12]) circle(ctx, px, py, 3, '#4a3624');
+  for (const px of [-62, 56]) for (const py of [-12, 12]) circle(ctx, px, py, 3, '#4a3624');
   ctx.restore();
   // Broken foam waterline: a drifting dashed stroke, not a solid ring.
   const wob = Math.sin(time * 2) * 0.004;
@@ -1187,7 +1190,7 @@ function drawPopups(ctx, list) {
     // Damage numbers get a deep crimson, near-opaque pill with near-white
     // text (Neon R5: the translucent brown pill + red text washed out over
     // firelight and read as mud). Everything else keeps the dark pill.
-    const isDamage = p.color === '#ff5a4d';
+    const isDamage = p.color === '#a31621';
     ctx.globalAlpha = a * (isDamage ? 0.92 : 0.9);
     ctx.fillStyle = isDamage ? 'rgba(110,12,20,0.92)' : 'rgba(20,12,6,0.62)';
     roundRect(ctx, p.x - w / 2, y - 11, w, 22, 9); ctx.fill();
@@ -1824,9 +1827,9 @@ export function render(ctx, state, view) {
   // Morning gold: the first ~30s of a day carry a warm wash (Neon R5:
   // dawn read overcast). Fades out as the day brightens.
   if (state.phase === 'day' && state.timeInPhase < 30) {
-    const wa = (1 - state.timeInPhase / 30) * 0.13;
-    const wg = ctx.createLinearGradient(0, 0, 0, v.height);
-    wg.addColorStop(0, `rgba(255,186,92,${wa})`); wg.addColorStop(1, `rgba(255,140,60,${wa * 0.45})`);
+    const wa = (1 - state.timeInPhase / 30) * 0.16;
+    const wg = ctx.createLinearGradient(0, 0, v.width * 0.7, v.height);
+    wg.addColorStop(0, `rgba(255,190,95,${wa})`); wg.addColorStop(1, `rgba(255,140,60,${wa * 0.4})`);
     ctx.fillStyle = wg; ctx.fillRect(0, 0, v.width, v.height);
   }
   nightOverlay(ctx, state, cam, v, darkness);
