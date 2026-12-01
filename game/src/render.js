@@ -168,7 +168,7 @@ function inEllipse(e, x, y, pad) {
 export function zoneEdgeOffset(t, phase1, phase2) {
   return Math.sin(t * Math.PI * 2 * 3 + phase1) * 20 + Math.sin(t * Math.PI * 2 * 7 + phase2) * 11;
 }
-function zonePath(ctx, z, seed) {
+export function zonePerimeterPts(z, seed) {
   const p1 = hash2(seed, 11) * Math.PI * 2, p2 = hash2(seed, 23) * Math.PI * 2;
   const per = 2 * (z.w + z.h), STEP = 56;
   // Each point carries its outward normal explicitly (top: up, right: right,
@@ -178,11 +178,13 @@ function zonePath(ctx, z, seed) {
   for (let y = z.y; y <= z.y + z.h; y += STEP) pts.push([z.x + z.w, y, 1, 0, z.w + (y - z.y)]);
   for (let x = z.x + z.w; x >= z.x; x -= STEP) pts.push([x, z.y + z.h, 0, 1, z.w + z.h + (z.x + z.w - x)]);
   for (let y = z.y + z.h; y >= z.y; y -= STEP) pts.push([z.x, y, -1, 0, 2 * z.w + z.h + (z.y + z.h - y)]);
-  const n = pts.length;
-  const out = pts.map(([x, y, nx, ny, along]) => {
+  return pts.map(([x, y, nx, ny, along]) => {
     const o = zoneEdgeOffset(along / per, p1, p2);
-    return [x + nx * o, y + ny * o];
+    return [x + nx * o, y + ny * o, nx, ny];
   });
+}
+function zonePath(ctx, z, seed) {
+  const out = zonePerimeterPts(z, seed), n = out.length;
   ctx.beginPath();
   ctx.moveTo((out[0][0] + out[n - 1][0]) / 2, (out[0][1] + out[n - 1][1]) / 2);
   for (let i = 0; i < n; i++) {
@@ -190,6 +192,25 @@ function zonePath(ctx, z, seed) {
     ctx.quadraticCurveTo(x, y, (x + nx2) / 2, (y + ny2) / 2);
   }
   ctx.closePath();
+}
+// Soft dust / fog puffs straddling each biome edge (round 3b, Neon R3 major
+// #1: the macro read was still straight lines / square grid in all four
+// frames even after the wobble was raised to ±31px). Two low-alpha ellipses
+// per sample — one hugging the edge, one wider haze inside — melt the cut
+// line into the grass. Pure render: positions are a hash of the perimeter
+// sample, never sim state, so reshoots stay byte-identical.
+function zoneEdgeDust(ctx, z, seed, look) {
+  const pts = zonePerimeterPts(z, seed);
+  for (let i = 0; i < pts.length; i += 2) {
+    const [x, y, nx, ny] = pts[i];
+    const h1 = hash2(seed * 31 + 7, i), h2 = hash2(seed * 17 + 3, i + 5);
+    const ox = nx * (4 + h1 * 16), oy = ny * (4 + h1 * 16);
+    ctx.globalAlpha = 0.08 + h2 * 0.07;
+    oval(ctx, x + ox, y + oy, 26 + h1 * 26, 13 + h2 * 12, h1 < 0.5 ? mix(look.speck, GRASS.base, 0.55) : mix(look.base, '#e8d9a8', 0.3));
+    ctx.globalAlpha = 0.05 + h2 * 0.04;
+    oval(ctx, x - ox * 0.6, y - oy * 0.6, 40 + h1 * 30, 20 + h2 * 14, mix(look.base, GRASS.base, 0.5));
+  }
+  ctx.globalAlpha = 1;
 }
 function crack(ctx, x, y, h, hot) {
   ctx.strokeStyle = hot ? 'rgba(255,122,47,0.85)' : 'rgba(40,36,34,0.45)';
@@ -211,6 +232,8 @@ function groundPattern(ctx, state, cam, view) {
     // Soft rim so the wobbly edge melts into the grass instead of cutting it.
     ctx.save(); ctx.globalAlpha = 0.3; ctx.lineWidth = 24; ctx.strokeStyle = ZONE_LOOK[key].speck;
     zonePath(ctx, z, zi + 1); ctx.stroke(); ctx.restore();
+    // Dust/fog puffs along the same edge (round 3b) — see zoneEdgeDust.
+    zoneEdgeDust(ctx, z, zi + 1, ZONE_LOOK[key]);
   }
   // Soft ground blotches: large low-alpha patches of a zone-tinted shade, so
   // each biome reads as varied terrain at a glance instead of one flat fill
@@ -461,19 +484,84 @@ function wolfDir(w, state) {
   if (w.facing) return w.facing < 0 ? -1 : 1;
   return (state.player ? state.player.x : w.x) >= w.x ? 1 : -1;
 }
-function drawWolf(ctx, w, state) {
+export function drawWolf(ctx, w, state) {
   const alpha = isAlphaWolf(w), s = alpha ? 1.6 : 1, dir = wolfDir(w, state), id = w.id || 0;
   const run = Math.sin((state.time || 0) * 14 + id);
-  const fur = alpha ? '#3d3a40' : '#6f6f79', back = alpha ? '#211f24' : '#4e4e58', belly = alpha ? '#55525a' : '#9c9ca4';
+  const fur = alpha ? '#3d3a40' : '#6f6f79', back = alpha ? '#211f24' : '#4e4e58', belly = alpha ? '#8f8b90' : '#9c9ca4';
+  const eyeCol = alpha ? '#ff3b30' : '#ffe066', bone = '#e8e0d0';
   ctx.save(); ctx.translate(w.x, w.y); shadow(ctx, 0, 10 * s, 19 * s); ctx.scale(dir * s, s);
-  ctx.lineCap = 'round'; ctx.strokeStyle = back; ctx.lineWidth = 3.2; ctx.beginPath();
-  for (const [lx, ph] of [[-9, 1], [-5, -1], [7, -1], [11, 1]]) { ctx.moveTo(lx, 0); ctx.lineTo(lx + run * 3 * ph, 9); }
-  ctx.stroke();
-  ctx.lineWidth = 5; ctx.strokeStyle = fur; ctx.beginPath(); ctx.moveTo(-13, -5); ctx.quadraticCurveTo(-24, -6, -27, -14 + run * 2); ctx.stroke();
-  oval(ctx, 0, -4, 16, 9, fur); oval(ctx, 2, 1, 10, 4, belly); oval(ctx, -2, -9, 12, 4, back);
-  poly(ctx, [10, -15, 12, -24, 16, -15], back); poly(ctx, [15, -15, 18, -23, 20, -14], back);
-  circle(ctx, 15, -10, 7.5, fur); oval(ctx, 22, -8, 5.5, 3.4, fur); circle(ctx, 27, -8.5, 1.6, PALETTE.ink);
-  circle(ctx, 17.5, -11.5, 1.7, alpha ? '#ff3b30' : '#ffe066');
+  ctx.lineCap = 'round';
+  // Legs: dark rear pair, fur front pair — two segments (thigh + paw) with
+  // claws, so the run cycle reads instead of four bare sticks.
+  const legs = [[-11, 1, back], [-5, -1, back], [6, -1, fur], [11, 1, fur]];
+  for (const [lx, ph, col] of legs) {
+    const px = lx + run * 3 * ph;
+    ctx.strokeStyle = col; ctx.lineWidth = 4.5; ctx.beginPath();
+    ctx.moveTo(lx, -2); ctx.lineTo(px, 5); ctx.stroke();
+    ctx.strokeStyle = belly; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.moveTo(px, 5); ctx.lineTo(px, 9); ctx.stroke();
+    ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo(px - 1.5, 9); ctx.lineTo(px - 2, 11); ctx.moveTo(px + 1.5, 9); ctx.lineTo(px + 2, 11); ctx.stroke();
+  }
+  // Tail: layered bushy tail — dark outer sweep, fur inner sweep, pale tip.
+  ctx.strokeStyle = back; ctx.lineWidth = 7; ctx.beginPath();
+  ctx.moveTo(-13, -5); ctx.quadraticCurveTo(-24, -6, -27, -14 + run * 2); ctx.stroke();
+  ctx.strokeStyle = fur; ctx.lineWidth = 4; ctx.beginPath();
+  ctx.moveTo(-14, -6); ctx.quadraticCurveTo(-23, -7, -26, -13 + run * 2); ctx.stroke();
+  poly(ctx, [-27, -14 + run * 2, -30, -18 + run * 2, -25, -17 + run * 2], belly);
+  // Body: haunch + torso + dark back ridge + pale belly + chest ruff.
+  oval(ctx, -8, -3, 9, 8, fur);
+  oval(ctx, 0, -4, 16, 9, fur);
+  oval(ctx, -2, -9, 12, 4, back);
+  oval(ctx, 2, 1, 10, 4, belly);
+  // Spine spikes: short dark tufts along the back.
+  for (let i = 0; i < 4; i++) {
+    const sx = -11 + i * 6;
+    poly(ctx, [sx, -12, sx + 3, -17, sx + 6, -12], back);
+  }
+  // Chest ruff: pale tufts under the throat.
+  for (let i = 0; i < 3; i++) {
+    const cx = 11 + i * 3;
+    poly(ctx, [cx, 0, cx + 2, 6, cx + 4, 0], belly);
+  }
+  // Flank shading: a thin dark arc under the torso.
+  ctx.strokeStyle = back; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, -2, 13, 0.3, 2.4); ctx.stroke();
+  // Neck ruff behind the head.
+  poly(ctx, [7, -14, 10, -19, 13, -13], back);
+  poly(ctx, [9, -13, 12, -18, 14, -12], fur);
+  // Ears: outer triangle + inner ear. The alpha's leading ear is torn —
+  // drawn as two triangles with a notch gap at the tip.
+  poly(ctx, [10, -15, 12, -24, 16, -15], back);
+  poly(ctx, [11.5, -16, 12.8, -21, 14.5, -16], '#c98a7a');
+  if (alpha) {
+    poly(ctx, [15, -15, 17, -21, 18.5, -15], back);
+    poly(ctx, [18.5, -15, 19.5, -22, 20, -14], back);
+  } else poly(ctx, [15, -15, 18, -23, 20, -14], back);
+  poly(ctx, [16.5, -16, 18, -20.5, 19.5, -15.5], '#c98a7a');
+  // Head: fur skull, pale cheek, layered muzzle (snout + jaw + nose).
+  circle(ctx, 15, -10, 7.5, fur);
+  oval(ctx, 12, -7, 4, 3, belly);
+  oval(ctx, 22, -8, 5.5, 3.4, fur);
+  oval(ctx, 21, -5, 4, 2.2, belly);
+  oval(ctx, 27, -8, 2.2, 1.8, PALETTE.ink);
+  circle(ctx, 26.4, -8.6, 0.6, 'rgba(255,255,255,0.5)');
+  // Brow ridge + glowing eye with a highlight dot.
+  ctx.strokeStyle = back; ctx.lineWidth = 1.6; ctx.beginPath();
+  ctx.moveTo(15.5, -14); ctx.lineTo(19.5, -13.2); ctx.stroke();
+  circle(ctx, 17.5, -11.5, alpha ? 2.3 : 2, eyeCol);
+  circle(ctx, 18.1, -12.1, 0.7, '#ffffff');
+  if (alpha) {
+    // Grey Maw extras: bone-white scars across the flank, ash-grey mane
+    // spikes along neck and back, bared fangs under the muzzle.
+    ctx.strokeStyle = bone; ctx.lineWidth = 1.6; ctx.beginPath();
+    ctx.moveTo(-6, -8); ctx.lineTo(-2, -3); ctx.moveTo(-1, -9); ctx.lineTo(3, -4); ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const mx = 2 - i * 5;
+      poly(ctx, [mx, -13, mx + 3, -19, mx + 6, -13], '#8f8b90');
+    }
+    poly(ctx, [20, -4.5, 21.5, -1, 23, -4.5], bone);
+    poly(ctx, [23.5, -4.5, 25, -1.5, 26.5, -4.5], bone);
+  }
   if ((w.hitT || w.hurtT || 0) > 0) { ctx.globalAlpha = 0.35; oval(ctx, 2, -6, 16, 10, '#ffffff'); ctx.globalAlpha = 1; }
   ctx.restore();
   const maxHp = w.maxHp || (alpha ? ALPHA.hp : 0);
@@ -482,25 +570,61 @@ function drawWolf(ctx, w, state) {
     hpBar(ctx, w.x, w.y - 45, 56, (w.hp || 0) / (maxHp || ALPHA.hp));
   } else if (maxHp && w.hp < maxHp) hpBar(ctx, w.x, w.y - 30, 30, w.hp / maxHp);
 }
-function drawWarden(ctx, x, y, o) {
+export function drawWarden(ctx, x, y, o) {
   const t = o.time || 0;
   ctx.save(); ctx.translate(x, y); shadow(ctx, 0, 15, 14);
   ctx.translate(0, -o.bob); ctx.scale(o.dir, 1);
-  oval(ctx, -5, 14 + o.step, 4, 3, PALETTE.ink); oval(ctx, 5, 14 - o.step, 4, 3, PALETTE.ink);
-  if (o.torch) {
-    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-9, 4); ctx.lineTo(-14, -16); ctx.stroke();
-    if (o.torchLit) { const f = 1 + Math.sin(t * 15) * 0.12; flame(ctx, -14, -15, 6, 16 * f, PALETTE.ember); flame(ctx, -14, -16, 3, 9 * f, PALETTE.gold); }
-  }
-  poly(ctx, [0, -24, 15, 15, -15, 15], o.hurt ? '#ff9a7a' : PALETTE.ember);
-  poly(ctx, [0, -24, 15, 15, 4, 15], PALETTE.emberDeep);
-  ctx.fillStyle = '#6b4a2b'; ctx.fillRect(-9, 3, 18, 3);
-  poly(ctx, [-6, -26, -16, -10, -2, -14], PALETTE.emberDeep);
+  const cloak = o.hurt ? '#ff9a7a' : PALETTE.ember;
+  // Back cloak panel, peeking out behind the body with a tattered hem.
+  poly(ctx, [-2, -22, 13, 12, 16, 15, -16, 15, -13, 12], '#a83a10');
+  for (const hx of [-12, -4, 4, 12]) poly(ctx, [hx, 14, hx + 4, 18, hx + 8, 14], '#a83a10');
+  // Boots with leather cuffs.
+  oval(ctx, -5, 14 + o.step, 4.5, 3, '#2e2018'); oval(ctx, 5, 14 - o.step, 4.5, 3, '#2e2018');
+  ctx.fillStyle = '#6b4a2b'; ctx.fillRect(-9, 8 + o.step, 8, 3); ctx.fillRect(1, 8 - o.step, 8, 3);
+  // Cloak body + front lining panel + side fold lines.
+  poly(ctx, [0, -24, 14, 13, -14, 13], cloak);
+  poly(ctx, [0, -22, 7, 13, -7, 13], PALETTE.emberDeep);
+  ctx.strokeStyle = 'rgba(60,20,5,0.5)'; ctx.lineWidth = 1.4; ctx.beginPath();
+  ctx.moveTo(-8, -18); ctx.lineTo(-11, 10); ctx.moveTo(8, -18); ctx.lineTo(11, 10); ctx.stroke();
+  // Tattered hem over the lining.
+  for (const hx of [-10, -2, 6]) poly(ctx, [hx, 12, hx + 3, 16, hx + 6, 12], PALETTE.emberDeep);
+  // Belt + gold buckle with an ember stud.
+  ctx.fillStyle = '#6b4a2b'; ctx.fillRect(-9, 1, 18, 3.5);
+  ctx.fillStyle = PALETTE.gold; ctx.fillRect(-2, 0.5, 4, 4.5);
+  circle(ctx, 0, 2.7, 1.1, PALETTE.ember);
+  // Shoulder pauldrons with gold trim dots.
+  oval(ctx, -9, -19, 5, 3.5, '#8a6340'); oval(ctx, 9, -19, 5, 3.5, '#8a6340');
+  circle(ctx, -9, -20, 1, PALETTE.gold); circle(ctx, 9, -20, 1, PALETTE.gold);
+  // Cloak clasp: gold ring + ember gem.
+  circle(ctx, 0, -9, 3, PALETTE.gold); circle(ctx, 0, -9, 1.4, PALETTE.ember);
+  // Hood: pointed back, dark face opening, readable face (skin + glowing
+  // eyes + brow + nose) instead of the old flat dark oval.
+  poly(ctx, [-8, -24, -15, -31, -4, -26], PALETTE.emberDeep);
   circle(ctx, 0, -18, 10, PALETTE.emberDeep);
   oval(ctx, 3, -16, 6.5, 5.5, PALETTE.ink);
-  circle(ctx, 4, -17, 1.3, PALETTE.parchment); circle(ctx, 7.5, -17, 1.3, PALETTE.parchment);
+  oval(ctx, 3, -16, 5, 4.5, '#e8c39a');
+  circle(ctx, 1, -17, 1.6, '#ffe9a8'); circle(ctx, 5.5, -17, 1.6, '#ffe9a8');
+  ctx.strokeStyle = '#5a3a1e'; ctx.lineWidth = 1; ctx.beginPath();
+  ctx.moveTo(0, -19.5); ctx.lineTo(3, -19); ctx.moveTo(4.5, -19); ctx.lineTo(7, -19.5); ctx.stroke();
+  ctx.strokeStyle = 'rgba(90,58,30,0.8)'; ctx.beginPath(); ctx.moveTo(3.2, -16); ctx.lineTo(3.2, -13.5); ctx.stroke();
+  // Torch in the left hand: banded grip, skin hand, layered flame.
+  if (o.torch) {
+    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-9, 4); ctx.lineTo(-14, -16); ctx.stroke();
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 1.2; ctx.beginPath();
+    ctx.moveTo(-11, -4); ctx.lineTo(-13.5, -5); ctx.moveTo(-11.8, -8); ctx.lineTo(-14.2, -9); ctx.stroke();
+    circle(ctx, -10.5, -1, 2.5, '#e8c39a');
+    if (o.torchLit) { const f = 1 + Math.sin(t * 15) * 0.12; flame(ctx, -14, -15, 6, 16 * f, PALETTE.ember); flame(ctx, -14, -16, 3, 9 * f, PALETTE.gold); }
+  }
+  // Spear in the right hand: banded shaft, steel head with a fuller line,
+  // red tassel, skin hand on the grip.
   if (o.spear) {
     ctx.strokeStyle = '#7a5533'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(22, -28); ctx.stroke();
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 1.2; ctx.beginPath();
+    ctx.moveTo(12, -2); ctx.lineTo(15, -3.5); ctx.moveTo(15, -9); ctx.lineTo(18, -10.5); ctx.stroke();
     poly(ctx, [23, -38, 27, -27, 18, -29], '#3a3a44');
+    ctx.strokeStyle = 'rgba(242,227,194,0.8)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(22.5, -35); ctx.lineTo(21.5, -29); ctx.stroke();
+    poly(ctx, [20, -24, 22, -18, 17, -21], PALETTE.blood);
+    circle(ctx, 10.5, 4, 2.5, '#e8c39a');
   }
   if (o.swing) {
     // Two-arc slash: a wide faint sweep under a bright cutting edge, so the
@@ -584,7 +708,7 @@ function drawPopups(ctx, list) {
   for (const p of list || []) {
     const a = p.maxLife ? clamp(p.life / p.maxLife, 0, 1) : 1;
     const text = String(p.text ?? '');
-    const y = p.y - (1 - a) * 10;
+    const y = p.y - 6 - (1 - a) * 10;
     const w = textW(ctx, text, 14) + 14;
     ctx.globalAlpha = a * 0.9;
     ctx.fillStyle = 'rgba(20,12,6,0.55)';

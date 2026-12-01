@@ -4,10 +4,10 @@
 // waves, day/night transitions, and the Fase 2 edge cases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, totalItems, isWarm, objectivesForDay, nearestOf } from '../game/src/world.js';
+import { createWorld, totalItems, isWarm, objectivesForDay, nearestOf, KIND } from '../game/src/world.js';
 import { step, autopilot, spawnWave } from '../game/src/sim.js';
 import { stageShot } from '../game/src/shots.js';
-import { camera, nightDarkness, zoneEdgeOffset } from '../game/src/render.js';
+import { render, camera, nightDarkness, zoneEdgeOffset, zonePerimeterPts, drawWarden, drawWolf } from '../game/src/render.js';
 import { WORLD, PLAYER, RECIPES, TOTAL_NIGHTS } from '../game/src/config.js';
 
 const NEUTRAL = () => ({ moveX: 0, moveY: 0, action: false, attack: false, craft: null, eat: null, mouseX: 0, mouseY: 0, mouseDown: false });
@@ -319,4 +319,92 @@ test('shots: stageShot reports the real end state, and build aborts on a failed 
   const r2 = stageShot('build', doomed);
   assert.equal(doomed.craftMenu, undefined, 'no craft menu staged without the second campfire');
   assert.ok(r2.screen === 'over' || r2.screen === 'play', 'screen reflects the ended run');
+});
+
+// ---------- round 3b: layered sprites + softened biome edges (Neon R3) ----------
+
+// Recording stub canvas context: every method call is logged, every fill /
+// stroke colour is collected. Enough for the render-only assertions below
+// (shape counts, palette breadth, determinism) without a real canvas.
+function recordingCtx() {
+  const calls = [];
+  const fills = new Set();
+  const strokes = new Set();
+  const gradient = { addColorStop() {} };
+  const target = {};
+  const ctx = new Proxy(target, {
+    get(t, prop) {
+      if (prop === 'calls') return calls;
+      if (prop === 'fills') return fills;
+      if (prop === 'strokes') return strokes;
+      if (typeof prop === 'symbol') return undefined;
+      if (prop === 'measureText') return () => ({ width: 12 });
+      if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
+        return (...args) => { calls.push([prop, ...args]); return gradient; };
+      }
+      if (prop in t) return t[prop];
+      return (...args) => { calls.push([prop, ...args]); };
+    },
+    set(t, prop, v) {
+      if (prop === 'fillStyle') fills.add(v);
+      if (prop === 'strokeStyle') strokes.add(v);
+      t[prop] = v;
+      return true;
+    },
+  });
+  return ctx;
+}
+
+test('render: warden sprite is layered, not a cone + circle (Neon R3 major #2)', () => {
+  const ctx = recordingCtx();
+  drawWarden(ctx, 100, 100, { dir: 1, time: 3, bob: 0, step: 0, spear: true, torch: true, torchLit: true, hurt: false, swing: false });
+  const paths = ctx.calls.filter((c) => c[0] === 'beginPath').length;
+  // Old sprite: ~13 paths, 6 fill colours. Layered sprite: back panel +
+  // tattered hems, boots + cuffs, lining, folds, belt + buckle, pauldrons,
+  // clasp, pointed hood, face, banded torch + spear, tassel, hands.
+  assert.ok(paths >= 24, `warden draws ${paths} paths`);
+  assert.ok(ctx.fills.size >= 9, `warden uses ${ctx.fills.size} fill colours`);
+  for (const c of ['#a83a10', '#e8c39a', '#8a6340', '#2e2018']) assert.ok(ctx.fills.has(c), `warden uses ${c}`);
+});
+
+test('render: wolf sprite is layered; Grey Maw adds scars, mane and fangs (Neon R3 major #2)', () => {
+  const state = { time: 3, player: { x: 500, y: 500 } };
+  const wolf = { kind: KIND.WOLF, x: 100, y: 100, id: 1, hp: 40, maxHp: 40, vx: 0 };
+  const ctxW = recordingCtx();
+  drawWolf(ctxW, wolf, state);
+  const pathsW = ctxW.calls.filter((c) => c[0] === 'beginPath').length;
+  assert.ok(pathsW >= 30, `wolf draws ${pathsW} paths`);
+  assert.ok(ctxW.fills.has('#c98a7a'), 'wolf has inner-ear colour');
+  const alpha = { kind: KIND.ALPHA, x: 100, y: 100, id: 2, hp: 220, maxHp: 220, vx: 0 };
+  const ctxA = recordingCtx();
+  drawWolf(ctxA, alpha, state);
+  const pathsA = ctxA.calls.filter((c) => c[0] === 'beginPath').length;
+  assert.ok(pathsA > pathsW, `alpha (${pathsA}) draws more than wolf (${pathsW})`);
+  assert.ok(ctxA.fills.has('#e8e0d0'), 'alpha uses bone colour (scars + fangs)');
+  assert.ok(!ctxW.fills.has('#e8e0d0'), 'plain wolf has no bone colour');
+});
+
+test('render: zone perimeter points are deterministic and hug the rectangle (round 3b)', () => {
+  const z = { x: 100, y: 100, w: 800, h: 600 };
+  const a = zonePerimeterPts(z, 3), b = zonePerimeterPts(z, 3);
+  assert.deepEqual(a, b, 'same seed, same points');
+  assert.ok(a.length >= 20, `${a.length} perimeter points`);
+  for (const [x, y] of a) {
+    const dx = Math.max(z.x - x, 0, x - (z.x + z.w));
+    const dy = Math.max(z.y - y, 0, y - (z.y + z.h));
+    const outside = Math.hypot(dx, dy);
+    const inside = Math.min(x - z.x, z.x + z.w - x, y - z.y, z.y + z.h - y);
+    assert.ok(outside <= 32 || inside <= 32, `point (${x},${y}) stays within wobble range of the edge`);
+  }
+  const c = zonePerimeterPts(z, 4);
+  assert.notDeepEqual(a, c, 'different seed, different wobble');
+});
+
+test('render: a staged finale frame renders byte-identically twice (round 3b determinism)', () => {
+  const world = createWorld(1);
+  stageShot('finale', world);
+  const shotA = recordingCtx(), shotB = recordingCtx();
+  render(shotA, world, { width: 1280, height: 720 });
+  render(shotB, world, { width: 1280, height: 720 });
+  assert.equal(JSON.stringify(shotA.calls), JSON.stringify(shotB.calls), 'identical draw-call log across renders');
 });
