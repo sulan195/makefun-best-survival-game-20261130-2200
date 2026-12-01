@@ -1703,6 +1703,12 @@ function drawDial(ctx, state, view) {
   ctx.fillStyle = ph.night ? sky : linear(ctx, cx, cy - r, cx, cy, [[0, '#8ec5e8'], [1, '#f7d38c']]);
   ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 0); ctx.closePath(); ctx.fill();
   ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(245,185,66,0.65)'; ctx.stroke();
+  // Everything inside the dome is clipped to the dome (user catch, 2 Dec:
+  // near the horizon the moon/sun body sank past the dome's base line and
+  // its rim, painting over the panel — the body now sets INTO the horizon
+  // like a real rising/setting body and can never leave the glass).
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r - 1, Math.PI, 0); ctx.closePath(); ctx.clip();
   const a = Math.PI + ph.t * Math.PI, bx = cx + Math.cos(a) * (r - 9), by = cy + Math.sin(a) * (r - 9);
   if (ph.night) {
     for (let i = 0; i < 5; i++) circle(ctx, cx - 18 + hash2(i, 1) * 36, cy - 4 - hash2(i, 2) * 16, 0.9, PALETTE.parchment);
@@ -1712,6 +1718,7 @@ function drawDial(ctx, state, view) {
     for (let i = 0; i < 8; i++) { const ra = (i / 8) * TAU; ctx.moveTo(bx + Math.cos(ra) * 7, by + Math.sin(ra) * 7); ctx.lineTo(bx + Math.cos(ra) * 10, by + Math.sin(ra) * 10); }
     ctx.stroke(); circle(ctx, bx, by, 6, PALETTE.gold);
   }
+  ctx.restore();
   const day = state.day || 1;
   labelD(ctx, ph.night ? `Night ${day}` : `Day ${day}`, x + 78, y + 24, 17, PALETTE.parchment);
   label(ctx, `${ph.left}s until ${ph.night ? 'dawn' : 'dusk'}`, x + 78, y + 45, 12, PALETTE.gold);
