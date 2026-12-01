@@ -1,0 +1,288 @@
+// game/src/main.js
+// EMBERFALL — Five Nights on Cinder Isle. Browser entry point.
+// Two modes: ?shot=<name>&seed=<n> stages a deterministic screenshot and stops;
+// otherwise the playable game runs with a title / play / over / win state machine.
+import { createWorld } from './world.js';
+import { step, autopilot } from './sim.js';
+import { render, drawTitle, drawGameOver, drawVictory, SCREEN } from './render.js';
+import { stageShot } from './shots.js';
+import { createInput } from './input.js';
+import { sfx, toggleMute, fireCrackle, isMuted } from './audio.js';
+import { STRUCTURE } from './config.js';
+
+const PLAY_SEED = 1;
+const MAX_FRAME_DT = 0.05;
+const MAX_DPR = 2;
+const CRACKLE_RANGE = 300;
+const WOLF_NEAR_RANGE = 450;
+const STATUS_INTERVAL_MS = 1000;
+const SETTLE_FRAMES = 3;
+const SETTLE_DELAY_MS = 50;
+const SOUND_GAP = { chop: 0.3, hit: 0.25, craft: 0.3, eat: 0.3 };
+
+const SHOT_DESCRIPTIONS = {
+  dawn: 'Dawn on Cinder Isle: the warden chops pine and gathers berries in the morning light.',
+  night: 'Night 1: wolves close on the campfire and the warden fights in the firelight.',
+  build: 'Building camp: the craft menu is open over the campfires and structures.',
+  storm: 'Night 3: cold rain falls, the fire fights to stay lit and wolves circle.',
+};
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const params = new URLSearchParams(window.location.search);
+
+let dpr = 1;
+let width = 0;
+let height = 0;
+
+// ---------- helpers ----------
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function setStatus(text) {
+  if (statusEl) statusEl.textContent = text;
+}
+
+function playSfx(name) {
+  if (sfx && typeof sfx[name] === 'function') sfx[name]();
+}
+
+function parseSeed(raw) {
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : 1;
+}
+
+function resize() {
+  dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
+  width = Math.max(1, window.innerWidth);
+  height = Math.max(1, window.innerHeight);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  canvas.width = Math.floor(width * dpr);
+  canvas.height = Math.floor(height * dpr);
+}
+
+function beginFrame() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+}
+
+function view(now = 0) {
+  return { width, height, time: now / 1000, muted: isMuted() };
+}
+
+function isLitFire(s) {
+  return s.lit && STRUCTURE[s.kind] && STRUCTURE[s.kind].warmRadius > 0;
+}
+
+function distToNearestLitFire(state) {
+  const p = state.player;
+  let best = Infinity;
+  for (const s of state.structures) {
+    if (!isLitFire(s)) continue;
+    best = Math.min(best, Math.hypot(s.x - p.x, s.y - p.y));
+  }
+  return best;
+}
+
+function wolvesNear(state) {
+  const p = state.player;
+  return state.wolves.filter((w) => Math.hypot(w.x - p.x, w.y - p.y) <= WOLF_NEAR_RANGE).length;
+}
+
+// ---------- shot mode ----------
+
+function runShot(name) {
+  const seed = parseSeed(params.get('seed'));
+  const world = createWorld(seed);
+  const result = stageShot(name, world);
+  const key = result.name || 'dawn';
+  const paint = () => {
+    resize();
+    beginFrame();
+    render(ctx, world, view(performance.now()));
+  };
+  window.addEventListener('resize', paint);
+  paint();
+  let frames = 0;
+  const settle = () => {
+    frames += 1;
+    paint(); // render only: the sim is NOT stepped while flames settle
+    if (frames < SETTLE_FRAMES) {
+      setTimeout(settle, SETTLE_DELAY_MS);
+      return;
+    }
+    setStatus(`${SHOT_DESCRIPTIONS[key]} (seed ${seed}, day ${world.day} ${world.phase}, score ${result.best})`);
+    window.__shotReady = true;
+  };
+  setTimeout(settle, SETTLE_DELAY_MS);
+}
+
+// ---------- play mode ----------
+
+function runGame() {
+  const inputCtl = createInput();
+  const autoplay = params.get('autoplay') === '1';
+  let state = createWorld(PLAY_SEED);
+  let screen = SCREEN.TITLE;
+  let last = performance.now();
+  let lastStatusAt = 0;
+  let prevWaveBannerT = 0;
+  let endSoundPlayed = false;
+  const soundClock = { chop: 0, hit: 0, craft: 0, eat: 0 };
+
+  function freshRun() {
+    state = createWorld(PLAY_SEED);
+    prevWaveBannerT = 0;
+    endSoundPlayed = false;
+    screen = SCREEN.PLAY;
+  }
+
+  function startFromTitle() {
+    if (state.gameOver || state.victory) freshRun();
+    else screen = SCREEN.PLAY;
+  }
+
+  function announceMute() {
+    setStatus(isMuted() ? 'Sound off' : 'Sound on');
+  }
+
+  function cueSound(name, active) {
+    if (!active || soundClock[name] > 0) return;
+    soundClock[name] = SOUND_GAP[name];
+    playSfx(name);
+  }
+
+  function playInputSounds(input, dt) {
+    for (const key of Object.keys(soundClock)) soundClock[key] = Math.max(0, soundClock[key] - dt);
+    cueSound('chop', Boolean(input.action));
+    cueSound('hit', Boolean(input.attack));
+    cueSound('craft', Boolean(input.craft));
+    cueSound('eat', Boolean(input.eat));
+  }
+
+  function checkRunEnd() {
+    if (state.victory) {
+      screen = SCREEN.WIN;
+      if (!endSoundPlayed) playSfx('victory');
+    } else if (state.gameOver) {
+      screen = SCREEN.OVER;
+      if (!endSoundPlayed) playSfx('hurt');
+    } else {
+      return;
+    }
+    endSoundPlayed = true;
+    fireCrackle(0);
+    setStatus(state.victory ? `Rescued! Final score ${state.score}` : `${state.deathReason || 'You fell.'} Score ${state.score}`);
+  }
+
+  function updateStatus(now) {
+    if (now - lastStatusAt < STATUS_INTERVAL_MS) return;
+    lastStatusAt = now;
+    const p = state.player;
+    setStatus(
+      `Day ${state.day} ${state.phase} — HP ${Math.round(p.hp)}, hunger ${Math.round(p.hunger)}, score ${state.score}, ${wolvesNear(state)} wolves near`
+    );
+  }
+
+  function updatePlay(input, dt, now) {
+    if (input.mutePressed) {
+      toggleMute();
+      announceMute();
+    }
+    if (input.craftMenuPressed) state.craftMenu = !state.craftMenu;
+    const control = autoplay ? autopilot(state) : input;
+    step(state, control, dt);
+    playInputSounds(control, dt);
+    const bannerT = state.waveBannerT || 0;
+    if (prevWaveBannerT <= 0 && bannerT > 0) playSfx('growl');
+    prevWaveBannerT = bannerT;
+    checkRunEnd();
+    if (screen !== SCREEN.PLAY) return;
+    fireCrackle(1 - Math.min(1, distToNearestLitFire(state) / CRACKLE_RANGE));
+    updateStatus(now);
+  }
+
+  function draw(now) {
+    const v = view(now);
+    if (screen === SCREEN.TITLE) {
+      drawTitle(ctx, v);
+      return;
+    }
+    render(ctx, state, v);
+    if (screen === SCREEN.OVER) drawGameOver(ctx, state, v);
+    else if (screen === SCREEN.WIN) drawVictory(ctx, state, v);
+  }
+
+  function frame(now) {
+    const dt = clamp((now - last) / 1000, 0, MAX_FRAME_DT);
+    last = now;
+    const input = inputCtl.poll();
+    beginFrame();
+    if (screen === SCREEN.PLAY) {
+      updatePlay(input, dt, now);
+    } else {
+      fireCrackle(0);
+      if (screen !== SCREEN.TITLE) step(state, null, dt); // let particles fade behind the overlay
+    }
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    switch (e.code) {
+      case 'Enter':
+      case 'NumpadEnter':
+      case 'Space':
+        if (screen === SCREEN.TITLE) {
+          e.preventDefault();
+          startFromTitle();
+        } else if ((screen === SCREEN.OVER || screen === SCREEN.WIN) && e.code !== 'Space') {
+          freshRun();
+        }
+        break;
+      case 'KeyR':
+        freshRun();
+        break;
+      case 'Escape':
+        if (screen !== SCREEN.TITLE) {
+          state.craftMenu = false;
+          screen = SCREEN.TITLE;
+          fireCrackle(0);
+        }
+        break;
+      case 'KeyM':
+        if (screen !== SCREEN.PLAY) {
+          toggleMute();
+          announceMute();
+        }
+        break;
+      default:
+        break;
+    }
+  });
+
+  canvas.addEventListener('click', () => {
+    if (screen === SCREEN.TITLE) startFromTitle();
+    else if (screen === SCREEN.OVER || screen === SCREEN.WIN) freshRun();
+  });
+
+  window.addEventListener('resize', resize);
+  inputCtl.attach(canvas);
+  resize();
+  setStatus('EMBERFALL — click or press Enter to begin. Survive five nights on Cinder Isle.');
+  requestAnimationFrame((now) => {
+    last = now;
+    frame(now);
+  });
+}
+
+// ---------- boot ----------
+
+const shotName = params.get('shot');
+if (shotName !== null) runShot(shotName);
+else runGame();

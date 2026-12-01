@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberfall — Five Nights on Cinder Isle</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1526; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  /* Read aloud, never shown: the status line screen readers announce. */
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #help {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 2;
+    font: 12px/1.5 system-ui, sans-serif; color: #f2e3c2; opacity: 0.75;
+    background: rgba(13, 21, 38, 0.55); padding: 4px 8px; border-radius: 6px;
+    pointer-events: none; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Emberfall: survive five nights on Cinder Isle — chop wood, fish, build a campfire and hold off the wolves"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="help">WASD move &middot; E gather &middot; Click/J attack &middot; C craft &middot; 1–5 craft &middot; Q/F/G eat &middot; M mute</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

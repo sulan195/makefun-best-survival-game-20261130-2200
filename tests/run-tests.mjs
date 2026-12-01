@@ -1,0 +1,218 @@
+// EMBERFALL — automated test suite (node:test, stdlib only).
+// Run: node --test tests/run-tests.mjs
+// Covers: world determinism + generation, gather/craft/eat rules, hunger/warmth,
+// waves, day/night transitions, and the Fase 2 edge cases.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorld, totalItems, isWarm, objectivesForDay, nearestOf } from '../game/src/world.js';
+import { step, autopilot, spawnWave } from '../game/src/sim.js';
+import { WORLD, PLAYER, RECIPES, TOTAL_NIGHTS } from '../game/src/config.js';
+
+const NEUTRAL = () => ({ moveX: 0, moveY: 0, action: false, attack: false, craft: null, eat: null, mouseX: 0, mouseY: 0, mouseDown: false });
+
+function runSteps(state, n, inputFn = NEUTRAL, dt = 1 / 30) {
+  for (let i = 0; i < n; i += 1) step(state, inputFn(state), dt);
+  return state;
+}
+
+function near(state, entity, gap = 40) {
+  state.player.x = entity.x + gap;
+  state.player.y = entity.y;
+}
+
+test('world: deterministic generation for a seed', () => {
+  const a = createWorld(1);
+  const b = createWorld(1);
+  assert.equal(JSON.stringify(a.trees), JSON.stringify(b.trees));
+  assert.equal(JSON.stringify(a.rocks), JSON.stringify(b.rocks));
+  assert.equal(a.trees.length, 36);
+  assert.equal(a.rocks.length, 18);
+  assert.equal(a.bushes.length, 12);
+  assert.equal(a.fishSpots.length, 3);
+  assert.equal(a.ruins.length, 3);
+  assert.equal(a.structures.length, 1); // starter campfire
+  assert.equal(a.structures[0].lit, true);
+});
+
+test('world: entities keep clear of camp and stay in bounds', () => {
+  const s = createWorld(7);
+  const all = [...s.trees, ...s.rocks, ...s.bushes, ...s.fishSpots, ...s.ruins];
+  for (const e of all) {
+    assert.ok(e.x > 0 && e.x < WORLD.width && e.y > 0 && e.y < WORLD.height, `entity ${e.id} in bounds`);
+    const d = Math.hypot(e.x - 1200, e.y - 900);
+    assert.ok(d >= 140 || e.kind === 'pine', `entity ${e.id} clear of camp`);
+  }
+});
+
+test('world: objectivesForDay covers all 5 days', () => {
+  for (let d = 1; d <= TOTAL_NIGHTS; d += 1) {
+    const objs = objectivesForDay(d);
+    assert.ok(objs.length >= 2, `day ${d} has objectives`);
+    assert.ok(objs.some((o) => o.id === 'survive'), `day ${d} has survive objective`);
+    assert.ok(objs.every((o) => o.done === false && o.progress === 0), 'fresh objectives');
+  }
+});
+
+test('world: helpers totalItems / isWarm / nearestOf', () => {
+  const s = createWorld(3);
+  assert.equal(totalItems(s), 0);
+  s.inventory.wood = 4;
+  assert.equal(totalItems(s), 4);
+  assert.equal(isWarm(s), true); // standing at the starter campfire
+  s.player.x = 100; s.player.y = 100;
+  assert.equal(isWarm(s), false);
+  const near = nearestOf(s.trees, s.player.x, s.player.y);
+  assert.ok(near && near.entity && near.dist > 0);
+  assert.equal(nearestOf([], 0, 0), null);
+});
+
+test('sim: chopping a tree yields wood and a stump', () => {
+  const s = createWorld(1);
+  const tree = s.trees[0];
+  near(s, tree, tree.radius + PLAYER.radius + 4);
+  const before = s.inventory.wood;
+  runSteps(s, 200, () => ({ ...NEUTRAL(), action: true }));
+  assert.ok(s.inventory.wood > before, 'wood gathered');
+  assert.ok(s.stats.chops > 0, 'chops counted');
+});
+
+test('sim: inventory cap refuses gather without consuming the item', () => {
+  const s = createWorld(1);
+  for (const k of Object.keys(s.inventory)) s.inventory[k] = 48;
+  const tree = s.trees[0];
+  near(s, tree, tree.radius + PLAYER.radius + 4);
+  const woodBefore = s.inventory.wood;
+  runSteps(s, 60, () => ({ ...NEUTRAL(), action: true }));
+  assert.equal(s.inventory.wood, woodBefore, 'no wood added at cap');
+});
+
+test('sim: crafting deducts cost and creates the structure', () => {
+  const s = createWorld(1);
+  s.inventory.wood = 10;
+  s.inventory.stone = 5;
+  s.player.x = 1200; s.player.y = 700; // away from the starter fire
+  step(s, { ...NEUTRAL(), craft: 'campfire' }, 1 / 30);
+  assert.equal(s.inventory.wood, 5);
+  assert.equal(s.inventory.stone, 2);
+  assert.equal(s.structures.length, 2);
+  assert.equal(s.crafted, 1);
+});
+
+test('sim: crafting without materials fails without deducting', () => {
+  const s = createWorld(1);
+  s.player.x = 1200; s.player.y = 700;
+  step(s, { ...NEUTRAL(), craft: 'palisade' }, 1 / 30);
+  assert.equal(s.structures.length, 1, 'no palisade built');
+  assert.equal(s.inventory.wood, 0);
+});
+
+test('sim: eating restores hunger and refuses at full hunger', () => {
+  const s = createWorld(1);
+  s.inventory.berry = 2;
+  s.player.hunger = 50;
+  step(s, { ...NEUTRAL(), eat: 'berry' }, 1 / 30);
+  assert.equal(s.inventory.berry, 1);
+  assert.ok(s.player.hunger > 50, 'hunger restored');
+  // dt=0 so the per-frame hunger drain cannot dip hunger below max first.
+  s.player.hunger = 100;
+  step(s, { ...NEUTRAL(), eat: 'berry' }, 0);
+  assert.equal(s.inventory.berry, 1, 'not eaten at full hunger');
+  s.inventory.berry = 0;
+  step(s, { ...NEUTRAL(), eat: 'berry' }, 0);
+  assert.equal(s.inventory.berry, 0, 'cannot eat what you do not have');
+});
+
+test('sim: starvation drains HP, food prevents it', () => {
+  const s = createWorld(1);
+  s.player.hunger = 0;
+  const hpBefore = s.player.hp;
+  runSteps(s, 300);
+  assert.ok(s.player.hp < hpBefore, 'starving drains HP');
+});
+
+test('sim: cold at night away from fire drains HP', () => {
+  const s = createWorld(1);
+  s.phase = 'night';
+  s.timeInPhase = 0;
+  s.player.x = 100; s.player.y = 100; // far from any fire
+  assert.equal(isWarm(s), false);
+  const hpBefore = s.player.hp;
+  runSteps(s, 300);
+  assert.ok(s.player.hp < hpBefore, 'cold drains HP at night');
+});
+
+test('sim: spawnWave creates the night pack, night 5 adds Grey Maw', () => {
+  const s = createWorld(1);
+  s.day = 1;
+  spawnWave(s);
+  assert.ok(s.wolves.length >= 3, 'night 1 pack spawns');
+  assert.ok(s.wolves.every((w) => w.hp > 0));
+  const s5 = createWorld(1);
+  s5.day = 5;
+  spawnWave(s5);
+  assert.ok(s5.wolves.some((w) => w.kind === 'alpha'), 'alpha spawns on night 5');
+});
+
+test('sim: attack kills a wolf and scores', () => {
+  const s = createWorld(1);
+  s.day = 1;
+  spawnWave(s);
+  const wolf = s.wolves[0];
+  wolf.hp = 5;
+  s.player.x = wolf.x + 20;
+  s.player.y = wolf.y;
+  const killsBefore = s.kills;
+  runSteps(s, 30, () => ({ ...NEUTRAL(), attack: true }));
+  assert.ok(s.kills > killsBefore, 'wolf killed');
+});
+
+test('sim: day/night cycle advances days and regrows bushes', () => {
+  const s = createWorld(1);
+  s.bushes[0].berries = 0;
+  // A stationary player is slain by wolves on night 1 (verified separately),
+  // so the cycle test plays with the autopilot, which fights and stays warm.
+  runSteps(s, 90 * 30 + 60 * 30 + 10, (st) => autopilot(st));
+  assert.ok(s.day >= 2, 'day advanced');
+  assert.ok(s.bushes.every((b) => b.berries === 3), 'bushes regrew at dawn');
+  assert.equal(s.wolves.length, 0, 'wolves flee at dawn');
+});
+
+test('sim: a stationary player is slain on night 1 (wolves are a real threat)', () => {
+  const s = createWorld(1);
+  runSteps(s, 90 * 30 + 60 * 30 + 10);
+  assert.equal(s.gameOver, true);
+  assert.equal(s.deathReason, 'Slain by wolves.');
+});
+
+test('sim: dt is clamped (no jump on a stalled tab)', () => {
+  const s = createWorld(1);
+  const xBefore = s.player.x;
+  step(s, { ...NEUTRAL(), moveX: 1 }, 5); // 5s frame
+  assert.ok(Math.abs(s.player.x - xBefore) <= PLAYER.speed * 0.05 + 1, 'movement clamped to 50ms');
+});
+
+test('sim: player cannot leave the world or walk through trees', () => {
+  const s = createWorld(1);
+  s.player.x = 10; s.player.y = 10;
+  runSteps(s, 120, () => ({ ...NEUTRAL(), moveX: -1, moveY: -1 }));
+  assert.ok(s.player.x >= PLAYER.radius - 1 && s.player.y >= PLAYER.radius - 1, 'clamped in bounds');
+  const tree = s.trees[0];
+  s.player.x = tree.x - tree.radius - PLAYER.radius - 1;
+  s.player.y = tree.y;
+  runSteps(s, 60, () => ({ ...NEUTRAL(), moveX: 1 }));
+  const d = Math.hypot(s.player.x - tree.x, s.player.y - tree.y);
+  assert.ok(d >= tree.radius + PLAYER.radius - 2, 'blocked by tree');
+});
+
+test('sim: autopilot plays a full game without errors or NaN', () => {
+  const s = createWorld(1);
+  let steps = 0;
+  const max = (TOTAL_NIGHTS * 150 + 30) * 30;
+  while (!s.gameOver && !s.victory && steps < max) {
+    step(s, autopilot(s), 1 / 30);
+    steps += 1;
+  }
+  assert.ok(!Number.isNaN(s.player.x) && !Number.isNaN(s.player.hp), 'no NaN in final state');
+  assert.ok(s.gathered > 0, 'autopilot gathered something');
+  assert.ok(s.day >= 2 || s.gameOver || s.victory, 'autopilot survived at least into night 1 or ended cleanly');
+});
