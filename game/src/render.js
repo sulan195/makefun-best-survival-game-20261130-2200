@@ -141,6 +141,13 @@ function axisCam(focus, viewSize, worldSize) {
 // (shots.js sets state.cameraFocus per scene; panel round 2: all four shots
 // were framed from near-identical player-centred cameras, so the 2400x1800
 // island read as one small arena). Live play never sets cameraFocus.
+// Round 4 (AI Studio R3 verdict, highest-ROI fix): the camera sits ~1.35x
+// closer, so subjects read ~54px instead of ~40px and the 2400x1800 island
+// stops reading as a small arena. Render-only: sim, HUD and canvas size
+// are untouched; camera() itself is unchanged (tests pin its output) —
+// render() frames the zoomed window (view / CAMERA_ZOOM) and scales the
+// world layer, so the focus stays centred and the HUD stays 1:1.
+export const CAMERA_ZOOM = 1.35;
 export function camera(state, view) {
   const p = state.cameraFocus || state.player || CAMP;
   return { x: axisCam(p.x, view.width, WORLD.width), y: axisCam(p.y, view.height, WORLD.height) };
@@ -752,10 +759,13 @@ function drawEyeGlows(ctx, state, cam, darkness) {
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const w of state.wolves) {
     const a = isAlphaWolf(w), s = a ? 1.6 : 1, d = wolfDir(w, state);
-    const ex = w.x + d * 17.5 * s - cam.x, ey = w.y - 11.5 * s - cam.y, col = a ? '255,60,48' : '255,224,102';
-    ctx.fillStyle = radial(ctx, ex, ey, 11 * s, [[0, `rgba(${col},${Math.min(1, darkness * 2.2).toFixed(3)})`], [1, `rgba(${col},0)`]]);
-    ctx.fillRect(ex - 11 * s, ey - 11 * s, 22 * s, 22 * s);
-    circle(ctx, ex, ey, 1.6 * s, `rgb(${col})`);
+    // Screen-space (drawn after restore): the world layer is scaled by
+    // CAMERA_ZOOM, so the glow's offset and radius scale with it, or the
+    // eyes would drift off the wolf's head in the zoomed frame.
+    const ex = (w.x + d * 17.5 * s - cam.x) * CAMERA_ZOOM, ey = (w.y - 11.5 * s - cam.y) * CAMERA_ZOOM, col = a ? '255,60,48' : '255,224,102';
+    ctx.fillStyle = radial(ctx, ex, ey, 11 * s * CAMERA_ZOOM, [[0, `rgba(${col},${Math.min(1, darkness * 2.2).toFixed(3)})`], [1, `rgba(${col},0)`]]);
+    ctx.fillRect(ex - 11 * s * CAMERA_ZOOM, ey - 11 * s * CAMERA_ZOOM, 22 * s * CAMERA_ZOOM, 22 * s * CAMERA_ZOOM);
+    circle(ctx, ex, ey, 1.6 * s * CAMERA_ZOOM, `rgb(${col})`);
   }
   ctx.restore();
 }
@@ -954,11 +964,16 @@ function drawHUD(ctx, state, view) {
 export function render(ctx, state, view) {
   if (!ctx || !state) return;
   const v = { width: view?.width || 1280, height: view?.height || 720 };
-  const time = state.time || 0, darkness = nightDarkness(state), shade = darkness / 0.72, cam = camera(state, v);
+  const time = state.time || 0, darkness = nightDarkness(state), shade = darkness / 0.72;
+  // Zoomed window: the world layer shows view / CAMERA_ZOOM world px,
+  // scaled back up to fill the canvas (HUD below is drawn unscaled).
+  const wv = { width: v.width / CAMERA_ZOOM, height: v.height / CAMERA_ZOOM };
+  const cam = camera(state, wv);
   ctx.save();
   ctx.fillStyle = PALETTE.night; ctx.fillRect(0, 0, v.width, v.height);
+  ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM);
   ctx.translate(-cam.x, -cam.y);
-  groundPattern(ctx, state, cam, v); drawCoast(ctx, time);
+  groundPattern(ctx, state, cam, wv); drawCoast(ctx, time);
   drawPond(ctx, state.pond, time);
   for (const r of state.ruins || []) drawRuin(ctx, r, time);
   for (const s of state.stumps || []) drawStump(ctx, s);
@@ -970,12 +985,12 @@ export function render(ctx, state, view) {
   for (const w of state.wolves || []) drawWolf(ctx, w, state);
   drawPlayer(ctx, state);
   drawAmbient(ctx, state, time, darkness);
-  drawZoneLabels(ctx, cam, v);
+  drawZoneLabels(ctx, cam, wv);
   drawParticles(ctx, state.particles);
   ctx.restore();
   nightOverlay(ctx, state, cam, v, darkness);
   drawEyeGlows(ctx, state, cam, darkness);
-  ctx.save(); ctx.translate(-cam.x, -cam.y); drawPopups(ctx, state.popups); drawPopups(ctx, state.floaters); ctx.restore();
+  ctx.save(); ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM); ctx.translate(-cam.x, -cam.y); drawPopups(ctx, state.popups); drawPopups(ctx, state.floaters); ctx.restore();
   drawRain(ctx, state, v);
   drawHUD(ctx, state, v);
 }

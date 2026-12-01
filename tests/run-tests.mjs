@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createWorld, totalItems, isWarm, objectivesForDay, nearestOf, KIND } from '../game/src/world.js';
 import { step, autopilot, spawnWave } from '../game/src/sim.js';
 import { stageShot } from '../game/src/shots.js';
-import { render, camera, nightDarkness, zoneEdgeOffset, zonePerimeterPts, drawWarden, drawWolf } from '../game/src/render.js';
+import { render, camera, CAMERA_ZOOM, nightDarkness, zoneEdgeOffset, zonePerimeterPts, drawWarden, drawWolf } from '../game/src/render.js';
 import { WORLD, PLAYER, RECIPES, TOTAL_NIGHTS } from '../game/src/config.js';
 
 const NEUTRAL = () => ({ moveX: 0, moveY: 0, action: false, attack: false, craft: null, eat: null, mouseX: 0, mouseY: 0, mouseDown: false });
@@ -253,6 +253,17 @@ test('render: cameraFocus overrides the player-centred camera (panel round 2)', 
   assert.deepEqual(plain, { x: 560, y: 540 });
   // Live play never sets cameraFocus: the camera still follows the player.
   assert.equal(createWorld(1).cameraFocus, undefined);
+});
+
+test('render: camera zoom 1.35x keeps the focus centred in a tighter window (round 4)', () => {
+  assert.ok(CAMERA_ZOOM >= 1.3 && CAMERA_ZOOM <= 1.45, `zoom ${CAMERA_ZOOM} in AI Studio range 1.35-1.40`);
+  const wv = { width: 1280 / CAMERA_ZOOM, height: 720 / CAMERA_ZOOM };
+  const cam = camera({ player: { x: 1200, y: 900 } }, wv);
+  // Focus stays centred: cam + half the zoomed window == focus.
+  assert.ok(Math.abs(cam.x + wv.width / 2 - 1200) < 1, `focus centred x (${cam.x})`);
+  assert.ok(Math.abs(cam.y + wv.height / 2 - 900) < 1, `focus centred y (${cam.y})`);
+  // Tighter window: the zoomed view covers ~74% of the unzoomed width.
+  assert.ok(wv.width < 1280 && wv.width > 900, `zoomed width ${wv.width.toFixed(1)}`);
 });
 
 test('render: night is deep enough to read as dramatic (panel round 2)', () => {
