@@ -1993,7 +1993,7 @@ export function drawTitle(ctx, state, view) {
   ctx.fillStyle = linear(ctx, 0, 0, 0, h, [[0, PALETTE.night], [0.5, '#2e2547'], [0.78, '#a3402a'], [1, PALETTE.ember]]);
   ctx.fillRect(0, 0, w, h);
   for (let i = 0; i < 90; i++) circle(ctx, hash2(i, 11) * w, hash2(i, 23) * h * 0.55, 0.6 + hash2(i, 5) * 1.3, `rgba(242,227,194,${(0.35 + 0.35 * Math.sin(t * 2 + i * 1.7)).toFixed(3)})`);
-  const mx = w * 0.8, my = h * 0.2;
+  const mx = w * 0.875, my = h * 0.145;
   ctx.fillStyle = radial(ctx, mx, my, 120, [[0, 'rgba(242,227,194,0.35)'], [1, 'rgba(242,227,194,0)']]);
   ctx.fillRect(mx - 120, my - 120, 240, 240);
   circle(ctx, mx, my, 34, PALETTE.parchment); circle(ctx, mx + 13, my - 8, 30, '#171c36');
@@ -2010,12 +2010,46 @@ export function drawTitle(ctx, state, view) {
   ctx.save(); ctx.translate(fx - 90, fy - 4); ctx.scale(1.6, 1.6);
   drawWarden(ctx, 0, 0, { dir: 1, bob: Math.sin(t * 2) * 0.6, step: 0, time: t, spear: true, torch: false });
   ctx.restore();
-  const tpx = fitSize(ctx, 'EMBERFALL', Math.min(104, h * 0.15), w - 60), ty = h * 0.2;
-  ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 28;
-  label(ctx, 'EMBERFALL', w / 2, ty, tpx, PALETTE.parchment, 'center', PALETTE.ink); ctx.restore();
-  const sub = 'Five Nights on Cinder Isle', subY = ty + tpx * 0.62;
-  label(ctx, sub, w / 2, subY, fitSize(ctx, sub, 26, w - 60), PALETTE.gold, 'center', PALETTE.ink);
-  label(ctx, HOOK, w / 2, subY + 40, fitSize(ctx, HOOK, 17, w - 60), PALETTE.parchment, 'center', 'rgba(13,21,38,0.85)');
+  // R5f wordmark (user, 2 Dec: "lebih iconic dan sesuai tema"): the old
+  // blocky sans + glow is replaced by a carved ember brand — serif caps
+  // filled with a parchment→gold→ember gradient, a flame brand-mark above
+  // the EMBER|FALL seam, rising ember motes (the "fall" of the title, in
+  // reverse), and a letterspaced small-caps subtitle over an ember rule.
+  for (let i = 0; i < 26; i++) {
+    const sp = 13 + hash2(i, 7) * 24, span = h * 0.94;
+    const ey = h - ((t * sp + hash2(i, 13) * span) % span);
+    const ex = hash2(i, 41) * w + Math.sin(t * 0.7 + i * 1.9) * 9;
+    const er = 0.9 + hash2(i, 3) * 2.1, ea = 0.3 + 0.38 * (0.5 + 0.5 * Math.sin(t * 3 + i * 2.1));
+    circle(ctx, ex, ey, er * 2.5, `rgba(255,122,47,${(ea * 0.22).toFixed(3)})`);
+    circle(ctx, ex, ey, er, `rgba(245,185,66,${ea.toFixed(3)})`);
+  }
+  let tpx = Math.min(118, h * 0.165);
+  ctx.font = fontDisplay(tpx);
+  while (ctx.measureText('EMBERFALL').width > w - 56 && tpx > 30) { tpx -= 4; ctx.font = fontDisplay(tpx); }
+  const ty = h * 0.21, tw = ctx.measureText('EMBERFALL').width;
+  ctx.save(); ctx.translate(w / 2, ty - tpx * 0.08); ctx.scale(1, 0.34);
+  ctx.fillStyle = radial(ctx, 0, 0, Math.max(tw * 0.72, 200), [[0, 'rgba(10,6,16,0.42)'], [1, 'rgba(10,6,16,0)']]);
+  ctx.beginPath(); ctx.arc(0, 0, Math.max(tw * 0.72, 200), 0, TAU); ctx.fill(); ctx.restore();
+  flame(ctx, w / 2, ty - tpx * 0.78, tpx * 0.17, tpx * 0.44 + Math.sin(t * 5) * 1.5, PALETTE.ember);
+  flame(ctx, w / 2, ty - tpx * 0.80, tpx * 0.085, tpx * 0.24 + Math.sin(t * 5 + 1) * 1, PALETTE.gold);
+  ctx.save();
+  ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 30;
+  ctx.font = fontDisplay(tpx); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = linear(ctx, 0, ty - tpx * 0.52, 0, ty + tpx * 0.42, [[0, '#fff3d0'], [0.45, PALETTE.gold], [0.8, '#e86a24'], [1, '#b23c10']]);
+  ctx.fillText('EMBERFALL', w / 2, ty);
+  ctx.restore();
+  ctx.font = fontDisplay(tpx); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(1.4, tpx * 0.02); ctx.strokeStyle = 'rgba(24,10,2,0.85)';
+  ctx.strokeText('EMBERFALL', w / 2, ty);
+  const subY = ty + tpx * 0.64;
+  try { ctx.letterSpacing = '5px'; } catch { /* older canvas: no tracking */ }
+  labelD(ctx, 'FIVE NIGHTS ON CINDER ISLE', w / 2, subY, Math.min(21, tpx * 0.19), PALETTE.gold, 'center');
+  try { ctx.letterSpacing = '0px'; } catch { /* noop */ }
+  const ruleW = Math.min(tw * 0.62, 430), ruleY = subY + 24;
+  ctx.fillStyle = linear(ctx, w / 2 - ruleW / 2, 0, w / 2 + ruleW / 2, 0, [[0, 'rgba(255,122,47,0)'], [0.5, PALETTE.ember], [1, 'rgba(255,122,47,0)']]);
+  ctx.fillRect(w / 2 - ruleW / 2, ruleY, ruleW, 2);
+  flame(ctx, w / 2, ruleY + 6, 5.5, 13 + Math.sin(t * 5 + 2) * 1.2, PALETTE.ember);
+  label(ctx, HOOK, w / 2, subY + 52, fitSize(ctx, HOOK, 17, w - 60), PALETTE.parchment, 'center', 'rgba(13,21,38,0.85)');
   // R5e title menu (user, 2 Dec): NO boxes. The choices are written on the
   // scene itself — serif lines over the painted dusk, the chosen one lit by
   // a flame marker and an ember underline. Geometry is cached for main.js
