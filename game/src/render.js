@@ -58,10 +58,25 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x + w, y, x + w, y + h, k); ctx.arcTo(x + w, y + h, x, y + h, k);
   ctx.arcTo(x, y + h, x, y, k); ctx.arcTo(x, y, x + w, y, k); ctx.closePath();
 }
-function panel(ctx, x, y, w, h, fill = PALETTE.parchment) {
-  ctx.fillStyle = 'rgba(10,6,3,0.35)'; roundRect(ctx, x + 3, y + 4, w, h, 7); ctx.fill();
-  ctx.fillStyle = fill; roundRect(ctx, x, y, w, h, 7); ctx.fill();
-  ctx.lineWidth = 2; ctx.strokeStyle = PALETTE.ink; ctx.stroke();
+function panel(ctx, x, y, w, h, fill = null) {
+  // R5d UI skin (user, 2 Dec: the flat cream cards read as web UI pasted
+  // over a painted world). Smoked-wood panels: deep translucent brown with
+  // a warm top light, a double ember-gold frame and corner rivets. A caller
+  // may still pass an explicit fill (FULL tag, banner states).
+  ctx.fillStyle = 'rgba(8,5,2,0.45)'; roundRect(ctx, x + 3, y + 4, w, h, 8); ctx.fill();
+  ctx.fillStyle = fill || linear(ctx, x, y, x, y + h, [[0, 'rgba(48,31,17,0.94)'], [0.5, 'rgba(35,22,12,0.94)'], [1, 'rgba(25,15,8,0.95)']]);
+  roundRect(ctx, x, y, w, h, 8); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#120a05'; ctx.stroke();
+  if (w > 24 && h > 18) {
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(245,185,66,0.5)'; roundRect(ctx, x + 2.5, y + 2.5, w - 5, h - 5, 6); ctx.stroke();
+    ctx.fillStyle = 'rgba(245,185,66,0.7)';
+    for (const [rx, ry] of [[x + 6.5, y + 6.5], [x + w - 6.5, y + 6.5], [x + 6.5, y + h - 6.5], [x + w - 6.5, y + h - 6.5]]) { ctx.beginPath(); ctx.arc(rx, ry, 1.4, 0, TAU); ctx.fill(); }
+  }
+}
+const fontDisplay = (px) => `bold ${px}px Georgia, 'Palatino Linotype', 'Book Antiqua', serif`;
+function labelD(ctx, str, x, y, px, color = PALETTE.parchment, align = 'left') {
+  ctx.font = fontDisplay(px); ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
 }
 function label(ctx, str, x, y, px, color = PALETTE.ink, align = 'left', outline = null) {
   ctx.font = font(px); ctx.textAlign = align; ctx.textBaseline = 'middle';
@@ -700,7 +715,7 @@ function drawZoneLabels(ctx, cam, view) {
       // ~150x150 view units — a label whose anchor lands there is skipped.
       if (sx - cam.x > view.width - 300 && sy - cam.y < 170) continue;
     }
-    label(ctx, z.label.toUpperCase(), sx, sy, 15, 'rgba(242,227,194,0.55)');
+    label(ctx, z.label.toUpperCase(), sx, sy, 15, 'rgba(242,227,194,0.78)', 'left', 'rgba(18,10,5,0.6)');
   }
 }
 
@@ -1536,10 +1551,10 @@ function drawMinimap(ctx, state, view, time) {
   ctx.restore();
   ctx.restore();
   // Legend strip.
-  label(ctx, '▲ YOU', x + 8, y + H2 - 7, 7.5, PALETTE.emberDeep);
-  label(ctx, '● FIRE', x + 46, y + H2 - 7, 7.5, '#c33d12');
-  label(ctx, '◌ WARMTH', x + 82, y + H2 - 7, 7.5, PALETTE.ink);
-  label(ctx, '● THREAT', x + 130, y + H2 - 7, 7.5, '#a31621');
+  label(ctx, '▲ YOU', x + 8, y + H2 - 7, 7.5, PALETTE.gold);
+  label(ctx, '● FIRE', x + 46, y + H2 - 7, 7.5, '#ff7a2f');
+  label(ctx, '◌ WARMTH', x + 82, y + H2 - 7, 7.5, PALETTE.parchment);
+  label(ctx, '● THREAT', x + 130, y + H2 - 7, 7.5, '#ff6a5a');
 }
 
 // ---------- light & weather (screen space) ----------
@@ -1606,13 +1621,19 @@ function drawRain(ctx, state, view) {
 
 // ---------- HUD ----------
 function bar(ctx, x, y, w, h, frac, color) {
-  ctx.fillStyle = '#5a4634'; roundRect(ctx, x, y, w, h, 4); ctx.fill();
+  // R5d: inset dark track, vertical gradient fill with segment ticks and a
+  // gold hairline frame — a carved gauge, not a web progress bar.
+  ctx.fillStyle = 'rgba(8,5,2,0.88)'; roundRect(ctx, x, y, w, h, 4); ctx.fill();
   const f = clamp(frac || 0, 0, 1);
   if (f > 0) {
-    ctx.fillStyle = color; roundRect(ctx, x, y, Math.max(h * 0.6, w * f), h, 4); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(x + 3, y + 2, Math.max(0, w * f - 6), 3);
+    const fw = Math.max(h * 0.6, w * f);
+    ctx.fillStyle = linear(ctx, x, y, x, y + h, [[0, mix(color, '#ffffff', 0.28)], [0.45, color], [1, mix(color, '#000000', 0.25)]]);
+    roundRect(ctx, x, y, fw, h, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.30)'; ctx.fillRect(x + 3, y + 2, Math.max(0, fw - 6), 3);
+    ctx.fillStyle = 'rgba(8,5,2,0.35)';
+    for (let tx = x + w / 5; tx < x + fw - 2; tx += w / 5) ctx.fillRect(Math.round(tx), y + 2, 1, h - 4);
   }
-  ctx.lineWidth = 2; ctx.strokeStyle = PALETTE.ink; roundRect(ctx, x, y, w, h, 4); ctx.stroke();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(245,185,66,0.5)'; roundRect(ctx, x, y, w, h, 4); ctx.stroke();
 }
 function heartIcon(ctx, x, y, s, color) {
   ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x, y + s * 0.9);
@@ -1659,19 +1680,19 @@ function drawWarmth(ctx, state) {
   panel(ctx, 284, 12, 96, 38);
   const outer = warm ? PALETTE.ember : '#7fb2e5', inner = warm ? PALETTE.gold : '#d6ecff';
   flame(ctx, 302, 42, 8, 22, outer); flame(ctx, 302, 41, 4, 12, inner);
-  if (warm) label(ctx, 'WARM', 318, 31, 14, PALETTE.emberDeep);
-  else label(ctx, 'COLD!', 318, 31, 14, Math.sin((state.time || 0) * 6) > -0.3 ? '#2a64b8' : PALETTE.ink);
+  if (warm) label(ctx, 'WARM', 318, 31, 14, PALETTE.gold);
+  else label(ctx, 'COLD!', 318, 31, 14, Math.sin((state.time || 0) * 6) > -0.3 ? '#9ec9f5' : PALETTE.parchment);
 }
 function drawVitals(ctx, state) {
   const p = state.player || {};
   const hp = clamp(p.hp ?? 0, 0, PLAYER.maxHealth), hunger = clamp(p.hunger ?? 0, 0, PLAYER.maxHunger);
   panel(ctx, 12, 12, 262, 66);
   heartIcon(ctx, 28, 31, 8, hp < 30 && Math.sin((state.time || 0) * 8) > 0 ? PALETTE.ember : PALETTE.blood);
-  label(ctx, 'HP', 44, 31, 13); bar(ctx, 112, 24, 110, 14, hp / PLAYER.maxHealth, PALETTE.blood);
-  label(ctx, String(Math.ceil(hp)), 230, 31, 13);
+  label(ctx, 'HP', 44, 31, 13, PALETTE.parchment); bar(ctx, 112, 24, 110, 14, hp / PLAYER.maxHealth, PALETTE.blood);
+  label(ctx, String(Math.ceil(hp)), 230, 31, 13, PALETTE.parchment);
   drumstickIcon(ctx, 27, 57);
-  label(ctx, 'HUNGER', 44, 58, 13); bar(ctx, 112, 51, 110, 14, hunger / PLAYER.maxHunger, PALETTE.gold);
-  label(ctx, String(Math.ceil(hunger)), 230, 58, 13);
+  label(ctx, 'HUNGER', 44, 58, 13, PALETTE.parchment); bar(ctx, 112, 51, 110, 14, hunger / PLAYER.maxHunger, PALETTE.gold);
+  label(ctx, String(Math.ceil(hunger)), 230, 58, 13, PALETTE.parchment);
   if (state.phase === 'night') drawWarmth(ctx, state);
 }
 function drawDial(ctx, state, view) {
@@ -1680,7 +1701,7 @@ function drawDial(ctx, state, view) {
   const cx = x + 38, cy = y + 46, r = 28, sky = '#1d2a4a';
   ctx.fillStyle = ph.night ? sky : linear(ctx, cx, cy - r, cx, cy, [[0, '#8ec5e8'], [1, '#f7d38c']]);
   ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 0); ctx.closePath(); ctx.fill();
-  ctx.lineWidth = 2; ctx.strokeStyle = PALETTE.ink; ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(245,185,66,0.65)'; ctx.stroke();
   const a = Math.PI + ph.t * Math.PI, bx = cx + Math.cos(a) * (r - 9), by = cy + Math.sin(a) * (r - 9);
   if (ph.night) {
     for (let i = 0; i < 5; i++) circle(ctx, cx - 18 + hash2(i, 1) * 36, cy - 4 - hash2(i, 2) * 16, 0.9, PALETTE.parchment);
@@ -1691,13 +1712,13 @@ function drawDial(ctx, state, view) {
     ctx.stroke(); circle(ctx, bx, by, 6, PALETTE.gold);
   }
   const day = state.day || 1;
-  label(ctx, ph.night ? `Night ${day}` : `Day ${day}`, x + 78, y + 24, 16);
-  label(ctx, `${ph.left}s until ${ph.night ? 'dawn' : 'dusk'}`, x + 78, y + 45, 12, PALETTE.emberDeep);
+  labelD(ctx, ph.night ? `Night ${day}` : `Day ${day}`, x + 78, y + 24, 17, PALETTE.parchment);
+  label(ctx, `${ph.left}s until ${ph.night ? 'dawn' : 'dusk'}`, x + 78, y + 45, 12, PALETTE.gold);
 }
 function drawScore(ctx, state, view) {
   const msg = `Score ${Math.floor(state.score || 0)} · Kills ${state.kills || 0} · Nights ${state.nightsSurvived || 0}/${TOTAL_NIGHTS}`;
   const w = textW(ctx, msg, 15) + 28;
-  panel(ctx, view.width - w - 12, 12, w, 36); label(ctx, msg, view.width - 26, 30, 15, PALETTE.ink, 'right');
+  panel(ctx, view.width - w - 12, 12, w, 36); label(ctx, msg, view.width - 26, 30, 15, PALETTE.parchment, 'right');
 }
 function drawInventory(ctx, state, view) {
   const inv = state.inventory || {}, slot = 46, gap = 6, h = 70, x = 12, y = view.height - h - 12;
@@ -1706,28 +1727,29 @@ function drawInventory(ctx, state, view) {
   panel(ctx, x, y, w, h);
   SLOT_ORDER.forEach((kind, i) => {
     const sx = x + 8 + i * (slot + gap), sy = y + 8, n = inv[kind] || 0;
-    ctx.fillStyle = n > 0 ? '#fbefcf' : PALETTE.parchmentDark; roundRect(ctx, sx, sy, slot, slot + 8, 5); ctx.fill();
-    ctx.lineWidth = n > 0 ? 2.5 : 1.5; ctx.strokeStyle = n > 0 ? PALETTE.gold : 'rgba(36,26,18,0.4)'; ctx.stroke();
+    // R5d: carved dark slots with an ember under-glow when stocked.
+    ctx.fillStyle = n > 0 ? 'rgba(245,185,66,0.14)' : 'rgba(8,5,2,0.5)'; roundRect(ctx, sx, sy, slot, slot + 8, 5); ctx.fill();
+    ctx.lineWidth = n > 0 ? 2 : 1.5; ctx.strokeStyle = n > 0 ? PALETTE.gold : 'rgba(245,185,66,0.28)'; ctx.stroke();
     ctx.globalAlpha = n > 0 ? 1 : 0.45; drawItemIcon(ctx, kind, sx + slot / 2, sy + 19); ctx.globalAlpha = 1;
-    label(ctx, String(n), sx + slot / 2, sy + 43, 13, n > 0 ? PALETTE.ink : 'rgba(36,26,18,0.5)', 'center');
+    label(ctx, String(n), sx + slot / 2, sy + 43, 13, n > 0 ? PALETTE.parchment : 'rgba(242,227,194,0.45)', 'center');
   });
   const tag = full ? 'FULL' : `PACK ${total}/${PLAYER.carryCapacity}`, tw = textW(ctx, tag, 12) + 16;
-  panel(ctx, x, y - 28, tw, 20, full ? PALETTE.blood : PALETTE.parchment);
-  label(ctx, tag, x + 8, y - 18, 12, full ? PALETTE.parchment : PALETTE.ink);
+  panel(ctx, x, y - 28, tw, 20, full ? PALETTE.blood : null);
+  label(ctx, tag, x + 8, y - 18, 12, PALETTE.parchment);
 }
 function drawObjectives(ctx, state, view) {
   const list = state.objectives || [];
   if (!list.length) return;
   const w = 300, row = 22, h = 34 + list.length * row, x = view.width - w - 12, y = view.height - h - 12;
   panel(ctx, x, y, w, h);
-  label(ctx, `DAY ${state.day || 1} — OBJECTIVES`, x + 12, y + 16, 12, PALETTE.emberDeep);
+  labelD(ctx, `Day ${state.day || 1} — Objectives`, x + 12, y + 16, 13, PALETTE.gold);
   list.forEach((o, i) => {
     const ry = y + 36 + i * row, done = !!o.done, target = o.target || 1;
-    ctx.fillStyle = done ? PALETTE.gold : '#fbefcf'; roundRect(ctx, x + 12, ry - 7, 14, 14, 3); ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = PALETTE.ink; ctx.stroke();
-    if (done) { ctx.beginPath(); ctx.moveTo(x + 15, ry); ctx.lineTo(x + 18.5, ry + 4); ctx.lineTo(x + 24, ry - 5); ctx.stroke(); }
-    label(ctx, `${Math.floor(Math.min(o.progress || 0, target))}/${target}`, x + w - 12, ry, 12, done ? PALETTE.emberDeep : PALETTE.ink, 'right');
-    label(ctx, fitText(ctx, o.text || o.id || '', w - 90, 12), x + 34, ry, 12, done ? 'rgba(36,26,18,0.55)' : PALETTE.ink);
+    ctx.fillStyle = done ? PALETTE.gold : 'rgba(8,5,2,0.55)'; roundRect(ctx, x + 12, ry - 7, 14, 14, 3); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = done ? PALETTE.gold : 'rgba(245,185,66,0.45)'; ctx.stroke();
+    if (done) { ctx.strokeStyle = '#241a12'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 15, ry); ctx.lineTo(x + 18.5, ry + 4); ctx.lineTo(x + 24, ry - 5); ctx.stroke(); }
+    label(ctx, `${Math.floor(Math.min(o.progress || 0, target))}/${target}`, x + w - 12, ry, 12, done ? PALETTE.gold : PALETTE.parchment, 'right');
+    label(ctx, fitText(ctx, o.text || o.id || '', w - 90, 12), x + 34, ry, 12, done ? 'rgba(242,227,194,0.5)' : PALETTE.parchment);
   });
 }
 function canAfford(state, cost) {
@@ -1742,25 +1764,30 @@ function drawCraftMenu(ctx, state, view) {
   const header = 'CRAFT — press 1–6 · C to close';
   const hw = textW(ctx, header, 14) + 28;
   panel(ctx, view.width / 2 - hw / 2, y - 32, hw, 30);
-  label(ctx, header, view.width / 2, y - 17, 14, PALETTE.ink, 'center');
+  label(ctx, header, view.width / 2, y - 17, 14, PALETTE.parchment, 'center');
   keys.forEach((key, i) => {
-    const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost), ink = ok ? PALETTE.ink : '#6b5d43';
-    // Unaffordable cards stay warm parchment, never flat grey (panel round 1:
-    // a wall of grey NEED MORE cards read as dead UI). The missing cost still
-    // reads in red, and READY cards carry a gold frame.
-    panel(ctx, x, y, cw, ch, ok ? '#d4e8b4' : '#e2d3ac');
-    if (ok) { ctx.lineWidth = 2.5; ctx.strokeStyle = PALETTE.gold; roundRect(ctx, x + 2, y + 2, cw - 4, ch - 4, 6); ctx.stroke(); }
-    circle(ctx, x + 14, y + 14, 10, ok ? '#3d6b2a' : '#7d776c');
+    const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost);
+    // R5d: smoked-wood cards. READY cards burn with an ember frame and a
+    // gold status; unaffordable ones sink dim (never the old flat green /
+    // parchment pair, and never grey). Missing costs read in ember-red.
+    if (!ok) ctx.globalAlpha = 0.88;
+    panel(ctx, x, y, cw, ch);
+    if (ok) {
+      ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 10;
+      ctx.lineWidth = 2.5; ctx.strokeStyle = PALETTE.ember; roundRect(ctx, x + 1.5, y + 1.5, cw - 3, ch - 3, 7); ctx.stroke(); ctx.restore();
+    }
+    circle(ctx, x + 14, y + 14, 10, ok ? PALETTE.emberDeep : '#57432a');
     label(ctx, String(i + 1), x + 14, y + 14, 12, PALETTE.parchment, 'center');
-    label(ctx, fitText(ctx, r.name, cw - 32, 13), x + 28, y + 14, 13, ink);
+    label(ctx, fitText(ctx, r.name, cw - 32, 13), x + 28, y + 14, 13, PALETTE.parchment);
     let cx = x + 10;
     for (const [kind, n] of Object.entries(r.cost)) {
       drawItemIcon(ctx, kind, cx + 8, y + 38, 0.7);
-      label(ctx, String(n), cx + 17, y + 39, 12, (state.inventory?.[kind] || 0) >= n ? '#2f5a20' : PALETTE.blood);
+      label(ctx, String(n), cx + 17, y + 39, 12, (state.inventory?.[kind] || 0) >= n ? '#a8d97c' : '#ff9a7a');
       cx += 34;
     }
-    wrapLines(ctx, r.desc, cw - 14, 10, 2).forEach((line, li) => label(ctx, line, x + 7, y + 58 + li * 12, 10, ink));
-    label(ctx, ok ? 'READY' : 'NEED MORE', x + cw / 2, y + 85, 11, ok ? '#2f5a20' : PALETTE.emberDeep, 'center');
+    wrapLines(ctx, r.desc, cw - 14, 10, 2).forEach((line, li) => label(ctx, line, x + 7, y + 58 + li * 12, 10, ok ? 'rgba(242,227,194,0.88)' : 'rgba(242,227,194,0.6)'));
+    label(ctx, ok ? 'READY' : 'NEED MORE', x + cw / 2, y + 85, 11, ok ? PALETTE.gold : '#ff9a5a', 'center');
+    ctx.globalAlpha = 1;
   });
 }
 function drawHint(ctx, state, view) {
@@ -1769,7 +1796,7 @@ function drawHint(ctx, state, view) {
   const w = textW(ctx, CONTROLS, 14) + 28;
   ctx.globalAlpha = clamp(12 - t, 0, 1);
   panel(ctx, (view.width - w) / 2, view.height - 54, w, 32);
-  label(ctx, CONTROLS, view.width / 2, view.height - 38, 14, PALETTE.ink, 'center');
+  label(ctx, CONTROLS, view.width / 2, view.height - 38, 14, PALETTE.parchment, 'center');
   ctx.globalAlpha = 1;
 }
 function drawWaveBanner(ctx, state, view) {
@@ -1779,7 +1806,7 @@ function drawWaveBanner(ctx, state, view) {
   ctx.globalAlpha = clamp(state.waveBannerT, 0, 1);
   panel(ctx, x, y, w, 50);
   flame(ctx, x + 24, y + 38, 8, 24, PALETTE.ember); flame(ctx, x + w - 24, y + 38, 8, 24, PALETTE.ember);
-  label(ctx, msg, view.width / 2, y + 26, px, PALETTE.ink, 'center');
+  labelD(ctx, msg, view.width / 2, y + 26, px, PALETTE.parchment, 'center');
   ctx.globalAlpha = 1;
 }
 function drawHUD(ctx, state, view) {
@@ -1852,14 +1879,14 @@ function drawStatsCard(ctx, state, cx, y) {
   panel(ctx, cx - w / 2, y, w, h);
   rows.forEach(([k, val], i) => {
     const ry = y + 25 + i * 26;
-    label(ctx, k, cx - w / 2 + 20, ry, 15); label(ctx, String(val), cx + w / 2 - 20, ry, 15, PALETTE.emberDeep, 'right');
+    label(ctx, k, cx - w / 2 + 20, ry, 15, PALETTE.parchment); label(ctx, String(val), cx + w / 2 - 20, ry, 15, PALETTE.gold, 'right');
   });
   return y + h;
 }
 function drawPrompt(ctx, text, cx, y, t) {
   const w = textW(ctx, text, 20) + 40;
   ctx.globalAlpha = 0.65 + 0.35 * Math.sin(t * 4);
-  panel(ctx, cx - w / 2, y - 20, w, 40); label(ctx, text, cx, y, 20, PALETTE.ink, 'center');
+  panel(ctx, cx - w / 2, y - 20, w, 40); label(ctx, text, cx, y, 20, PALETTE.parchment, 'center');
   ctx.globalAlpha = 1;
 }
 export function drawTitle(ctx, state, view) {
