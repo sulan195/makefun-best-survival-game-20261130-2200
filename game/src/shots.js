@@ -117,8 +117,12 @@ function stageNight(run) {
 }
 
 function stageBuild(run) {
-  runUntil(run, hasSecondCampfire, 70);
-  if (hasEnded(run.state)) return;
+  // The second campfire is the scene's precondition (Luna R3: the old code
+  // ignored runUntil's result and staged a "build" frame even if the fire
+  // was never raised). With seed 1 it is built on day 1 (~15s), but a
+  // failed precondition must abort the scene instead of faking the frame.
+  const built = runUntil(run, hasSecondCampfire, 70);
+  if (hasEnded(run.state) || !built || !hasSecondCampfire(run.state)) return;
   run.state.craftMenu = true;
   // Staged frame only (the shot pipeline freezes the world after staging):
   // a warden who has just raised a second campfire and is about to craft
@@ -194,8 +198,13 @@ export function stageShot(name, world) {
   const run = createRunner(world);
   SCENES[key](run);
   world.shotName = key;
+  // Luna R3: the old code always reported SCREEN.PLAY even if the run ended
+  // (game over / victory) before the scene's frame was reached. Report the
+  // real end state instead; with seed 1 no scene ends early, so the four
+  // shipped frames are unaffected.
+  const screen = world.gameOver ? SCREEN.OVER : world.victory ? SCREEN.WIN : SCREEN.PLAY;
   return {
-    screen: SCREEN.PLAY,
+    screen,
     best: world.score,
     name: key,
     steps: run.steps,

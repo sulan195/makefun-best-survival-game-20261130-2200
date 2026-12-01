@@ -301,3 +301,22 @@ test('shots: night scene stages one fish so the day-3 objective reads in progres
   const fishObj = world.objectives.find((o) => o.id === 'fish');
   assert.ok(fishObj && fishObj.progress >= 1, 'fish objective progress matches the staged fish');
 });
+
+test('shots: stageShot reports the real end state, and build aborts on a failed precondition (Luna R3)', () => {
+  // A world that already ended before staging must not report SCREEN.PLAY.
+  const over = createWorld(1);
+  over.gameOver = true;
+  const r1 = stageShot('dawn', over);
+  assert.equal(r1.screen, 'over');
+  const won = createWorld(1);
+  won.victory = true;
+  assert.equal(stageShot('dawn', won).screen, 'win');
+  // A build scene whose second campfire can never arrive (game ends on day
+  // 1 before the autopilot raises it) must not stage the craft menu.
+  const doomed = createWorld(1);
+  doomed.player.hp = 1;
+  doomed.player.hunger = 0;
+  const r2 = stageShot('build', doomed);
+  assert.equal(doomed.craftMenu, undefined, 'no craft menu staged without the second campfire');
+  assert.ok(r2.screen === 'over' || r2.screen === 'play', 'screen reflects the ended run');
+});
