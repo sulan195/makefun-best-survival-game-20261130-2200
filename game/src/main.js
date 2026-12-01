@@ -4,11 +4,11 @@
 // otherwise the playable game runs with a title / play / over / win state machine.
 import { createWorld } from './world.js';
 import { step, autopilot } from './sim.js';
-import { render, drawTitle, drawGameOver, drawVictory, SCREEN, camera, CAMERA_ZOOM } from './render.js';
+import { render, drawTitle, drawGameOver, drawVictory, SCREEN, camera, CAMERA_ZOOM, craftHit, titleHit } from './render.js';
 import { stageShot } from './shots.js';
 import { createInput } from './input.js';
 import { sfx, toggleMute, fireCrackle, isMuted } from './audio.js';
-import { STRUCTURE } from './config.js';
+import { STRUCTURE, RECIPES } from './config.js';
 
 const PLAY_SEED = 1;
 const MAX_FRAME_DT = 0.05;
@@ -30,6 +30,7 @@ const SHOT_DESCRIPTIONS = {
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
+const helpEl = document.getElementById('help');
 const params = new URLSearchParams(window.location.search);
 
 let dpr = 1;
@@ -70,8 +71,9 @@ function beginFrame() {
   ctx.clearRect(0, 0, width, height);
 }
 
+const titleExtras = { menu: null, mouseX: -1, mouseY: -1 };
 function view(now = 0) {
-  return { width, height, time: now / 1000, muted: isMuted() };
+  return { width, height, time: now / 1000, muted: isMuted(), menu: titleExtras.menu, mouseX: titleExtras.mouseX, mouseY: titleExtras.mouseY };
 }
 
 function isLitFire(s) {
@@ -132,6 +134,10 @@ function runGame() {
   // autopilot and the staged shots never set it — their sim stays legacy.
   if (!autoplay) state.humanDriven = true;
   let screen = SCREEN.TITLE;
+  const titleMenu = { sel: 0, page: 'main' };
+  titleExtras.menu = titleMenu;
+  let pendingCraft = null;
+  let prevMouseDown = false;
   let last = performance.now();
   let lastStatusAt = 0;
   let prevWaveBannerT = 0;
@@ -199,6 +205,25 @@ function runGame() {
       announceMute();
     }
     if (input.craftMenuPressed) state.craftMenu = !state.craftMenu;
+    // Workbench interactions (R5e): while the bench is open, number keys
+    // SELECT a recipe instead of crafting, clicks drive the bench, and the
+    // swing/gather keys rest — the world keeps moving regardless.
+    if (state.craftMenu) {
+      if (input.craft) {
+        const idx = Object.keys(RECIPES).indexOf(input.craft);
+        if (idx >= 0) state.craftSel = idx;
+        input.craft = null;
+      }
+      if (input.mouseDown && !prevMouseDown) {
+        const hit = craftHit({ width, height }, input.mouseX, input.mouseY);
+        if (hit?.type === 'row') state.craftSel = hit.i;
+        else if (hit?.type === 'craft') pendingCraft = Object.keys(RECIPES)[state.craftSel || 0];
+        else if (hit?.type === 'close') state.craftMenu = false;
+      }
+      input.attack = false;
+      input.action = false;
+    }
+    if (pendingCraft) { input.craft = pendingCraft; pendingCraft = null; }
     // Mouse aim → world coordinates, so structure crafts land where the
     // player points (sim validates range/terrain and falls back cleanly).
     if (!autoplay) {
@@ -234,6 +259,7 @@ function runGame() {
     const dt = clamp((now - last) / 1000, 0, MAX_FRAME_DT);
     last = now;
     const input = inputCtl.poll();
+    titleExtras.mouseX = input.mouseX; titleExtras.mouseY = input.mouseY;
     beginFrame();
     if (screen === SCREEN.PLAY) {
       updatePlay(input, dt, now);
@@ -241,19 +267,38 @@ function runGame() {
       fireCrackle(0);
       if (screen !== SCREEN.TITLE) step(state, null, dt); // let particles fade behind the overlay
     }
+    prevMouseDown = input.mouseDown;
+    if (helpEl) helpEl.style.display = state.craftMenu ? 'none' : '';
     draw(now);
     requestAnimationFrame(frame);
+  }
+
+  function activateTitleItem(i) {
+    if (i === 0) startFromTitle();
+    else if (i === 1) titleMenu.page = 'how';
+    else if (i === 2) { toggleMute(); announceMute(); }
   }
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     switch (e.code) {
+      case 'ArrowDown':
+      case 'KeyS':
+        if (screen === SCREEN.TITLE && titleMenu.page === 'main') { e.preventDefault(); titleMenu.sel = (titleMenu.sel + 1) % 3; }
+        break;
+      case 'ArrowUp':
+      case 'KeyW':
+        if (screen === SCREEN.TITLE && titleMenu.page === 'main') { e.preventDefault(); titleMenu.sel = (titleMenu.sel + 2) % 3; }
+        break;
       case 'Enter':
       case 'NumpadEnter':
       case 'Space':
         if (screen === SCREEN.TITLE) {
           e.preventDefault();
-          startFromTitle();
+          if (titleMenu.page === 'how') titleMenu.page = 'main';
+          else activateTitleItem(titleMenu.sel);
+        } else if (screen === SCREEN.PLAY && state.craftMenu && e.code !== 'Space') {
+          pendingCraft = Object.keys(RECIPES)[state.craftSel || 0];
         } else if ((screen === SCREEN.OVER || screen === SCREEN.WIN) && e.code !== 'Space') {
           freshRun();
         }
@@ -262,7 +307,11 @@ function runGame() {
         freshRun();
         break;
       case 'Escape':
-        if (screen !== SCREEN.TITLE) {
+        if (screen === SCREEN.TITLE && titleMenu.page === 'how') {
+          titleMenu.page = 'main';
+        } else if (screen === SCREEN.PLAY && state.craftMenu) {
+          state.craftMenu = false;
+        } else if (screen !== SCREEN.TITLE) {
           state.craftMenu = false;
           screen = SCREEN.TITLE;
           fireCrackle(0);
@@ -279,8 +328,12 @@ function runGame() {
     }
   });
 
-  canvas.addEventListener('click', () => {
-    if (screen === SCREEN.TITLE) startFromTitle();
+  canvas.addEventListener('click', (e) => {
+    if (screen === SCREEN.TITLE) {
+      const hit = titleHit(e.offsetX ?? 0, e.offsetY ?? 0);
+      if (hit === -2) titleMenu.page = 'main';
+      else if (hit >= 0) { titleMenu.sel = hit; activateTitleItem(hit); }
+    }
     else if (screen === SCREEN.OVER || screen === SCREEN.WIN) freshRun();
   });
 

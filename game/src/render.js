@@ -1756,39 +1756,136 @@ function canAfford(state, cost) {
   const inv = state.inventory || {};
   return Object.entries(cost).every(([kind, n]) => (inv[kind] || 0) >= n);
 }
+// ---------- the workbench (craft menu) ----------
+// R5e (user, 2 Dec): the old strip of six equal cards — and the boxy grid
+// house style generally — is replaced by a real workbench screen, modelled
+// on the winning rival's: a recipe list with categories, a detail pane for
+// the selected recipe with a keeper's note and one wide craft action, and
+// a gathered-resources strip. Layout is shared with main.js hit-testing.
+const RECIPE_META = {
+  campfire: { cat: 'WARMTH', note: 'The heart of camp. Wolves keep their distance from its light, and raw fish roasts at its edge.' },
+  torch: { cat: 'LIGHT', note: 'A wandering spark. Carry the fire with you into the pinewood dark.' },
+  spear: { cat: 'HUNT', note: 'Reach wins the fights you would otherwise trade blow for blow.' },
+  palisade: { cat: 'SHELTER', note: 'Wolves must chew through timber while you eat, mend and aim.' },
+  signalFire: { cat: 'SHELTER', note: 'The way home. Raise it before the fifth night, then light it and wait for the ship.' },
+  snare: { cat: 'TRAP', note: 'Set it by the thicket and let supper walk into camp on its own.' },
+};
+export function craftLayout(view) {
+  const W = Math.min(880, view.width - 24), H = Math.min(516, view.height - 24);
+  const x = Math.round((view.width - W) / 2), y = Math.round((view.height - H) / 2);
+  const rows = [], rx = x + 26, rw = Math.round(W * 0.53), ry0 = y + 106, rh = 52, gap = 6;
+  for (let i = 0; i < 6; i++) rows.push({ x: rx, y: ry0 + i * (rh + gap), w: rw, h: rh });
+  const dx = rx + rw + 24;
+  const detail = { x: dx, y: ry0, w: x + W - 26 - dx, h: 6 * rh + 5 * gap };
+  const button = { x: dx, y: detail.y + detail.h - 50, w: detail.w, h: 42 };
+  return { x, y, w: W, h: H, rows, detail, button, close: { x: x + W - 42, y: y + 16, w: 28, h: 28 }, stripY: y + H - 38 };
+}
+export function craftHit(view, mx, my) {
+  const L = craftLayout(view);
+  const inR = (r) => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+  if (inR(L.close)) return { type: 'close' };
+  if (inR(L.button)) return { type: 'craft' };
+  for (let i = 0; i < L.rows.length; i++) if (inR(L.rows[i])) return { type: 'row', i };
+  return null;
+}
+function drawRecipeGlyph(ctx, key, x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  if (key === 'campfire' || key === 'signalFire') {
+    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-9, 8); ctx.lineTo(9, 8); ctx.moveTo(-7, 11); ctx.lineTo(7, 5); ctx.stroke(); ctx.lineCap = 'butt';
+    flame(ctx, 0, 7, 8, 20, PALETTE.ember); flame(ctx, 0, 6, 4, 11, PALETTE.gold);
+  } else if (key === 'torch') {
+    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-5, 11); ctx.lineTo(3, -3); ctx.stroke(); ctx.lineCap = 'butt';
+    flame(ctx, 4, -3, 6.5, 15, PALETTE.ember); flame(ctx, 4, -3.5, 3, 8, PALETTE.gold);
+  } else if (key === 'spear') {
+    ctx.strokeStyle = '#8a6134'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-10, 10); ctx.lineTo(6, -6); ctx.stroke(); ctx.lineCap = 'butt';
+    poly(ctx, [4, -4, 12, -12, 13, -3, 8, 2], '#c9ccd4');
+  } else if (key === 'palisade') {
+    ctx.fillStyle = '#8a6134';
+    for (const dx of [-8, 0, 8]) { roundRect(ctx, dx - 3, -9, 6.5, 20, 2); ctx.fill(); }
+    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(-11, -1, 23, 3);
+  } else if (key === 'snare') {
+    ctx.strokeStyle = '#c9b894'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(0, 1, 8, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(5, -5); ctx.lineTo(11, -11); ctx.stroke();
+    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(9.5, -13, 3, 7);
+  } else circle(ctx, 0, 0, 6, PALETTE.gold);
+  ctx.restore();
+}
 function drawCraftMenu(ctx, state, view) {
-  const keys = Object.keys(RECIPES), cw = 112, ch = 96, gap = 8, total = keys.length * cw + (keys.length - 1) * gap;
-  const x0 = (view.width - total) / 2, y = view.height - 222;
-  // The header line sits on a parchment panel (panel round 2, Neon minor:
-  // the bare controls line vanished against bright sand).
-  const header = 'CRAFT — press 1–6 · C to close';
-  const hw = textW(ctx, header, 14) + 28;
-  panel(ctx, view.width / 2 - hw / 2, y - 32, hw, 30);
-  label(ctx, header, view.width / 2, y - 17, 14, PALETTE.parchment, 'center');
+  const keys = Object.keys(RECIPES);
+  const sel = clamp(state.craftSel || 0, 0, keys.length - 1);
+  const L = craftLayout(view), inv = state.inventory || {};
+  ctx.fillStyle = 'rgba(9,7,14,0.58)'; ctx.fillRect(0, 0, view.width, view.height);
+  panel(ctx, L.x, L.y, L.w, L.h);
+  label(ctx, "THE WARDEN'S WORKBENCH", L.x + 28, L.y + 30, 11, PALETTE.gold);
+  const selKey = keys[sel], selR = RECIPES[selKey], selOk = canAfford(state, selR.cost);
+  labelD(ctx, selR.name, L.x + 28, L.y + 58, 30, PALETTE.parchment);
+  label(ctx, 'THE WORLD KEEPS MOVING', L.x + L.w - 58, L.y + 30, 9.5, 'rgba(242,227,194,0.55)', 'right');
+  label(ctx, '✕', L.close.x + 14, L.close.y + 14, 15, PALETTE.parchment, 'center');
+  label(ctx, 'AT THE CAMPFIRE — EVERY RECIPE', L.x + 28, L.y + 90, 10, 'rgba(242,227,194,0.55)');
+  label(ctx, 'click a row · 1–6 select · Enter crafts · C closes', L.detail.x, L.y + 90, 10, 'rgba(242,227,194,0.55)');
   keys.forEach((key, i) => {
-    const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost);
-    // R5d: smoked-wood cards. READY cards burn with an ember frame and a
-    // gold status; unaffordable ones sink dim (never the old flat green /
-    // parchment pair, and never grey). Missing costs read in ember-red.
-    if (!ok) ctx.globalAlpha = 0.88;
-    panel(ctx, x, y, cw, ch);
-    if (ok) {
-      ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 10;
-      ctx.lineWidth = 2.5; ctx.strokeStyle = PALETTE.ember; roundRect(ctx, x + 1.5, y + 1.5, cw - 3, ch - 3, 7); ctx.stroke(); ctx.restore();
+    const r = RECIPES[key], row = L.rows[i], ok = canAfford(state, r.cost), isSel = i === sel;
+    if (isSel) { ctx.fillStyle = 'rgba(245,185,66,0.12)'; roundRect(ctx, row.x, row.y, row.w, row.h, 6); ctx.fill(); ctx.fillStyle = PALETTE.ember; ctx.fillRect(row.x, row.y + 6, 3.5, row.h - 12); }
+    else if (i % 2 === 0) { ctx.fillStyle = 'rgba(242,227,194,0.045)'; roundRect(ctx, row.x, row.y, row.w, row.h, 6); ctx.fill(); }
+    ctx.globalAlpha = ok || isSel ? 1 : 0.55;
+    circle(ctx, row.x + 24, row.y + row.h / 2, 15, 'rgba(8,5,2,0.55)');
+    ctx.lineWidth = 1.5; ctx.strokeStyle = isSel ? PALETTE.gold : 'rgba(245,185,66,0.35)'; ctx.stroke();
+    drawRecipeGlyph(ctx, key, row.x + 24, row.y + row.h / 2, 0.92);
+    label(ctx, r.name, row.x + 48, row.y + 19, 14.5, PALETTE.parchment);
+    label(ctx, `${RECIPE_META[key]?.cat || ''} · ${i + 1}`, row.x + 48, row.y + 37, 9.5, 'rgba(242,227,194,0.55)');
+    let cx = row.x + row.w - 12;
+    const costs = Object.entries(r.cost).reverse();
+    for (const [kind, n] of costs) {
+      const have = (inv[kind] || 0) >= n;
+      const tw = textW(ctx, String(n), 12.5);
+      label(ctx, String(n), cx, row.y + row.h / 2, 12.5, have ? PALETTE.parchment : '#ff9a7a', 'right');
+      drawItemIcon(ctx, kind, cx - tw - 10, row.y + row.h / 2, 0.72);
+      cx -= tw + 34;
     }
-    circle(ctx, x + 14, y + 14, 10, ok ? PALETTE.emberDeep : '#57432a');
-    label(ctx, String(i + 1), x + 14, y + 14, 12, PALETTE.parchment, 'center');
-    label(ctx, fitText(ctx, r.name, cw - 32, 13), x + 28, y + 14, 13, PALETTE.parchment);
-    let cx = x + 10;
-    for (const [kind, n] of Object.entries(r.cost)) {
-      drawItemIcon(ctx, kind, cx + 8, y + 38, 0.7);
-      label(ctx, String(n), cx + 17, y + 39, 12, (state.inventory?.[kind] || 0) >= n ? '#a8d97c' : '#ff9a7a');
-      cx += 34;
-    }
-    wrapLines(ctx, r.desc, cw - 14, 10, 2).forEach((line, li) => label(ctx, line, x + 7, y + 58 + li * 12, 10, ok ? 'rgba(242,227,194,0.88)' : 'rgba(242,227,194,0.6)'));
-    label(ctx, ok ? 'READY' : 'NEED MORE', x + cw / 2, y + 85, 11, ok ? PALETTE.gold : '#ff9a5a', 'center');
     ctx.globalAlpha = 1;
   });
+  // Detail pane: a vertical hairline, then the selected recipe up close.
+  const D = L.detail;
+  ctx.fillStyle = 'rgba(245,185,66,0.25)'; ctx.fillRect(D.x - 12, D.y, 1, D.h);
+  circle(ctx, D.x + 30, D.y + 30, 24, 'rgba(8,5,2,0.55)');
+  ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(245,185,66,0.5)'; ctx.stroke();
+  drawRecipeGlyph(ctx, selKey, D.x + 30, D.y + 30, 1.7);
+  label(ctx, RECIPE_META[selKey]?.cat || '', D.x + 66, D.y + 20, 10, PALETTE.gold);
+  labelD(ctx, selR.name, D.x + 66, D.y + 42, 21, PALETTE.parchment);
+  wrapLines(ctx, selR.desc, D.w - 66, 12.5, 2).forEach((line, li) => label(ctx, line, D.x, D.y + 78 + li * 17, 12.5, 'rgba(242,227,194,0.9)'));
+  wrapLines(ctx, RECIPE_META[selKey]?.note || '', D.w, 11.5, 3).forEach((line, li) => label(ctx, line, D.x, D.y + 122 + li * 16, 11.5, 'rgba(242,227,194,0.62)'));
+  let cy = D.y + 182;
+  for (const [kind, n] of Object.entries(selR.cost)) {
+    const have = inv[kind] || 0, enough = have >= n;
+    drawItemIcon(ctx, kind, D.x + 10, cy, 0.8);
+    label(ctx, ITEMS[kind]?.name || kind, D.x + 24, cy, 12, PALETTE.parchment);
+    label(ctx, `${Math.min(have, n)}/${n}`, D.x + D.w, cy, 12.5, enough ? '#a8d97c' : '#ff9a7a', 'right');
+    cy += 24;
+  }
+  const B = L.button;
+  if (selOk) {
+    ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 12;
+    ctx.fillStyle = linear(ctx, B.x, B.y, B.x, B.y + B.h, [[0, '#e86a24'], [1, '#b23c10']]);
+    roundRect(ctx, B.x, B.y, B.w, B.h, 7); ctx.fill(); ctx.restore();
+    labelD(ctx, `Craft ${selR.name}`, B.x + B.w / 2, B.y + B.h / 2, 16, '#fff3da', 'center');
+  } else {
+    ctx.fillStyle = 'rgba(8,5,2,0.6)'; roundRect(ctx, B.x, B.y, B.w, B.h, 7); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(245,185,66,0.3)'; ctx.stroke();
+    labelD(ctx, 'Need More', B.x + B.w / 2, B.y + B.h / 2, 16, 'rgba(242,227,194,0.55)', 'center');
+  }
+  if (['campfire', 'palisade', 'signalFire', 'snare'].includes(selKey)) label(ctx, 'structures: aim with the mouse after crafting', D.x, B.y + B.h + 14, 10, 'rgba(242,227,194,0.5)');
+  // Gathered & saved strip.
+  label(ctx, 'GATHERED & SAVED', L.x + 28, L.stripY + 8, 9.5, 'rgba(242,227,194,0.55)');
+  let sx = L.x + 150;
+  for (const kind of SLOT_ORDER) {
+    drawItemIcon(ctx, kind, sx, L.stripY + 8, 0.78);
+    label(ctx, String(inv[kind] || 0), sx + 13, L.stripY + 8, 12, PALETTE.parchment);
+    sx += 62;
+  }
 }
 function drawHint(ctx, state, view) {
   const t = state.time || 0;
@@ -1919,10 +2016,64 @@ export function drawTitle(ctx, state, view) {
   const sub = 'Five Nights on Cinder Isle', subY = ty + tpx * 0.62;
   label(ctx, sub, w / 2, subY, fitSize(ctx, sub, 26, w - 60), PALETTE.gold, 'center', PALETTE.ink);
   label(ctx, HOOK, w / 2, subY + 40, fitSize(ctx, HOOK, 17, w - 60), PALETTE.parchment, 'center', 'rgba(13,21,38,0.85)');
-  drawPrompt(ctx, 'Click or press Enter to play', w / 2, subY + 88, t);
-  const ctl = `${CONTROLS}`;
-  label(ctx, ctl, w / 2, h - 26, fitSize(ctx, ctl, 14, w - 40), PALETTE.parchment, 'center', PALETTE.ink);
+  // R5e title menu (user, 2 Dec): NO boxes. The choices are written on the
+  // scene itself — serif lines over the painted dusk, the chosen one lit by
+  // a flame marker and an ember underline. Geometry is cached for main.js
+  // hit-testing (titleHit).
+  const menu = state?.menu || { sel: 0, page: 'main' };
+  const items = ['Begin the Five Nights', 'How to Survive', state?.muted ? 'Sound: Off' : 'Sound: On'];
+  const rowH = 38, menuY = subY + 78;
+  lastTitleLayout = { items: items.map((_, i) => ({ x: w / 2 - 190, y: menuY + i * rowH, w: 380, h: rowH - 4 })), page: menu.page };
+  if (menu.page === 'how') {
+    const pw = Math.min(780, w - 60), ph = 336, px = (w - pw) / 2, py = menuY - 26;
+    panel(ctx, px, py, pw, ph);
+    labelD(ctx, 'How to Survive', w / 2, py + 36, 24, PALETTE.gold, 'center');
+    const lines = [
+      'The isle gives you five days. Gather by day — wood, stone, berries, fish, rabbits.',
+      'Each night the wolves come hungry. Hold the fire, feed it, and stay in its light.',
+      'Plant, snare, build and cook at the workbench. On the fifth night, light the signal fire.',
+    ];
+    lines.forEach((ln, i) => label(ctx, ln, w / 2, py + 74 + i * 22, 13.5, PALETTE.parchment, 'center'));
+    const ctl = [
+      ['WASD / arrows', 'move'], ['E', 'gather · feed fire · plant'], ['Click / J', 'attack'],
+      ['C', 'the workbench'], ['1–6', 'craft — aim to place'], ['Q F G H V', 'eat from the pack'],
+      ['M', 'sound on / off'], ['Esc', 'back to title'],
+    ];
+    ctl.forEach(([k, v], i) => {
+      const cx = px + 44 + (i % 2) * (pw / 2), cy = py + 158 + Math.floor(i / 2) * 30;
+      label(ctx, k, cx, cy, 13, PALETTE.gold); label(ctx, `— ${v}`, cx + textW(ctx, k, 13) + 10, cy, 13, PALETTE.parchment);
+    });
+    labelD(ctx, '← Back', w / 2, py + ph - 28, 16, PALETTE.gold, 'center');
+  } else {
+    const mx = state?.mouseX ?? -1, my = state?.mouseY ?? -1;
+    let hover = -1;
+    lastTitleLayout.items.forEach((r, i) => { if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) hover = i; });
+    const effSel = hover >= 0 ? hover : (menu.sel || 0);
+    items.forEach((text, i) => {
+      const r = lastTitleLayout.items[i], cy = r.y + r.h / 2, isSel = i === effSel;
+      if (isSel) {
+        flame(ctx, r.x + 16, cy + 7, 7, 17, PALETTE.ember); flame(ctx, r.x + 16, cy + 6, 3.5, 9, PALETTE.gold);
+        ctx.save(); ctx.shadowColor = PALETTE.ember; ctx.shadowBlur = 16;
+        labelD(ctx, text, w / 2, cy, 21, PALETTE.gold, 'center'); ctx.restore();
+        const tw = textW(ctx, text, 21);
+        ctx.fillStyle = linear(ctx, w / 2 - tw / 2, 0, w / 2 + tw / 2, 0, [[0, 'rgba(255,122,47,0)'], [0.5, PALETTE.ember], [1, 'rgba(255,122,47,0)']]);
+        ctx.fillRect(w / 2 - tw / 2, cy + 15, tw, 2);
+      } else {
+        labelD(ctx, text, w / 2, cy, 21, 'rgba(242,227,194,0.82)', 'center');
+      }
+    });
+    label(ctx, '↑ ↓ choose · Enter select · or click', w / 2, menuY + 3 * rowH + 12, 12, 'rgba(242,227,194,0.6)', 'center', 'rgba(13,21,38,0.7)');
+  }
   ctx.restore();
+}
+let lastTitleLayout = { items: [], page: 'main' };
+export function titleHit(mx, my) {
+  if (lastTitleLayout.page === 'how') return -2; // any click goes back
+  for (let i = 0; i < lastTitleLayout.items.length; i++) {
+    const r = lastTitleLayout.items[i];
+    if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return i;
+  }
+  return -1;
 }
 export function drawGameOver(ctx, state, view) {
   if (!ctx) return;
