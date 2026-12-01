@@ -1993,10 +1993,18 @@ export function drawTitle(ctx, state, view) {
   ctx.fillStyle = linear(ctx, 0, 0, 0, h, [[0, PALETTE.night], [0.5, '#2e2547'], [0.78, '#a3402a'], [1, PALETTE.ember]]);
   ctx.fillRect(0, 0, w, h);
   for (let i = 0; i < 90; i++) circle(ctx, hash2(i, 11) * w, hash2(i, 23) * h * 0.55, 0.6 + hash2(i, 5) * 1.3, `rgba(242,227,194,${(0.35 + 0.35 * Math.sin(t * 2 + i * 1.7)).toFixed(3)})`);
-  const mx = w * 0.875, my = h * 0.145;
-  ctx.fillStyle = radial(ctx, mx, my, 120, [[0, 'rgba(242,227,194,0.35)'], [1, 'rgba(242,227,194,0)']]);
-  ctx.fillRect(mx - 120, my - 120, 240, 240);
-  circle(ctx, mx, my, 34, PALETTE.parchment); circle(ctx, mx + 13, my - 8, 30, '#171c36');
+  // Moon cluster kept fully inside the frame (R5h, user catch 2 Dec: the
+  // R5f halo ran 16px past the top edge and read as clipped; the old
+  // two-circle crescent also showed a fake dark disc — now a true
+  // even-odd crescent with the sky glowing through the bite).
+  const mx = w * 0.865, my = h * 0.19;
+  ctx.fillStyle = radial(ctx, mx, my, 100, [[0, 'rgba(242,227,194,0.35)'], [1, 'rgba(242,227,194,0)']]);
+  ctx.fillRect(mx - 100, my - 100, 200, 200);
+  ctx.beginPath();
+  ctx.arc(mx, my, 34, 0, Math.PI * 2);
+  ctx.arc(mx + 13, my - 8, 30, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.parchment;
+  ctx.fill('evenodd');
   const ground = h * 0.74;
   hill(ctx, w, h, ground - 30, 40, 0.004, '#1e2335'); hill(ctx, w, h, ground, 18, 0.009, '#121a18');
   for (let i = 0; i < 11; i++) {
