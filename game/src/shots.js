@@ -62,11 +62,23 @@ function hasSecondCampfire(state) {
 
 // ---------- scenes ----------
 
+function setFocus(run, x, y) {
+  // Pins the render camera for this staged frame (render.js camera() honours
+  // state.cameraFocus; live play never sets it). Round 3: each shot frames
+  // a different subject/offset so the four screenshots stop reading as four
+  // near-identical player-centred cameras (panel round 2, HIGH).
+  run.state.cameraFocus = { x: Math.round(x), y: Math.round(y) };
+}
+
 function stageDawn(run) {
   // 18s: the warden is gathering berries / chopping pine in the green zones.
   // Later the autopilot reaches the pond edge or the grey quarry and the
   // frame loses its subject.
   runFor(run, 18);
+  // Frame ahead of the warden: he sits lower-left, the pinewood he is
+  // working stretches ahead of him instead of centring him in empty grass.
+  const p = run.state.player;
+  setFocus(run, p.x + 300, p.y - 180);
 }
 
 function stageNight(run) {
@@ -78,6 +90,30 @@ function stageNight(run) {
   if (!runUntil(run, isNightOf(night), budget)) return;
   // 6s: the night-3 pack has just spawned and is closing through the rain.
   runFor(run, 6);
+  // Frame the lit campfire, not the warden: the fire, its light pool and the
+  // closing pack are the subject — but keep the warden in frame (he stands
+  // ~550px from the fire at this point), so the focus sits 60% of the way
+  // from warden to fire instead of on the fire itself.
+  const fire = run.state.structures.find((s) => s.kind === KIND.CAMPFIRE && s.lit) || run.state.structures[0];
+  const wp = run.state.player;
+  if (fire) setFocus(run, wp.x + (fire.x - wp.x) * 0.6, wp.y + (fire.y - wp.y) * 0.6 - 30);
+  // Staged frame only (same pattern as stageBuild): relight the starter
+  // campfire. By night 3 both campfires have burned out (fuel 0) and the
+  // frame would show no light source at all — the rain night's whole point
+  // is a fire burning through the storm. Relighting costs 1 wood and the
+  // warden carries 35, so this state is reachable in real play; the fire
+  // stays far from the warden, so the frame honestly still reads COLD!.
+  const starter = run.state.structures.find((s) => s.kind === KIND.CAMPFIRE && s.id === 1);
+  if (starter) { starter.lit = true; starter.fuel = Math.max(starter.fuel || 0, 60); }
+  // Staged frame only (same pattern as stageBuild): the warden is mid-way
+  // through the day-3 fishing objective. The autopilot rarely reaches the
+  // pond before nightfall, so the frame would otherwise show 0/3 fish beside
+  // a stocked pack — the narrative gap the round-2 panel flagged. Catching
+  // one fish by night 3 is reachable in real play (fish spots + fishing
+  // rules exist; the autopilot just prioritises wood/stone).
+  run.state.inventory.fish = Math.max(run.state.inventory.fish || 0, 1);
+  const fishObj = run.state.objectives.find((o) => o.id === 'fish');
+  if (fishObj) fishObj.progress = Math.max(fishObj.progress || 0, 1);
 }
 
 function stageBuild(run) {
@@ -98,6 +134,14 @@ function stageBuild(run) {
   run.state.player.hasSpear = true;
   run.state.player.hasTorch = true;
   run.state.player.torchLit = true;
+  // Frame the warden and his new campfire together — lifted clear of the
+  // craft menu: the menu's header panel covers anything at screen y ~466+,
+  // so the focus sits low enough to put the warden at ~y345 with the fire
+  // at his feet and the "Crafted Campfire" popup above his head.
+  const fire2 = run.state.structures.find((s) => s.kind === KIND.CAMPFIRE && s.id !== 1);
+  const p = run.state.player;
+  if (fire2) setFocus(run, (p.x + fire2.x) / 2 + 280, (p.y + fire2.y) / 2 + 20);
+  else setFocus(run, p.x, p.y - 100);
 }
 
 function stageStorm(run) {
@@ -107,6 +151,9 @@ function stageStorm(run) {
   // 6s: the night-3 pack has just spawned and is closing through the rain.
   // At 15s the autopilot has already killed most of them and the frame is empty.
   runFor(run, 6);
+  const fire = run.state.structures.find((s) => s.kind === KIND.CAMPFIRE && s.lit) || run.state.structures[0];
+  const wp = run.state.player;
+  if (fire) setFocus(run, wp.x + (fire.x - wp.x) * 0.6, wp.y + (fire.y - wp.y) * 0.6 - 30);
 }
 
 function stageFinale(run) {
@@ -117,9 +164,17 @@ function stageFinale(run) {
   const night = 5;
   const budget = night * DAY_LENGTH_SEC + (night - 1) * NIGHT_LENGTH_SEC + PHASE_SLACK_SEC * night;
   if (!runUntil(run, isNightOf(night), budget)) return;
-  // 7s: Grey Maw has just closed from the den and the duel is on. At 12s
-  // the autopilot has already killed him and only the circling pack is left.
-  runFor(run, 7);
+  // 3s: Grey Maw is closing from the den, ~200px out with full HP — the
+  // duel is imminent but the two silhouettes are still separate. At 5s+ the
+  // autopilot is already in melee range and they merge into one blob
+  // (panel round 2, MEDIUM); at 12s the autopilot has already killed him.
+  runFor(run, 3);
+  // Frame the duel, not the warden alone: the midpoint between warden and
+  // Grey Maw, so both combatants and the lit signal fire share the frame.
+  const alpha = run.state.wolves.find((w) => w.kind === KIND.ALPHA);
+  const p = run.state.player;
+  if (alpha) setFocus(run, (p.x + alpha.x) / 2, (p.y + alpha.y) / 2 - 30);
+  else setFocus(run, p.x + 120, p.y - 60);
 }
 
 const SCENES = {

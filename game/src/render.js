@@ -112,7 +112,7 @@ function hpBar(ctx, x, y, w, frac, color = PALETTE.blood) {
   ctx.fillStyle = color; ctx.fillRect(x - w / 2, y, w * clamp(frac || 0, 0, 1), 4);
 }
 function warmLight(ctx, x, y, r, k) {
-  ctx.fillStyle = radial(ctx, x, y, r, [[0, `rgba(255,178,96,${(0.5 * k).toFixed(3)})`], [0.45, `rgba(255,122,47,${(0.22 * k).toFixed(3)})`], [1, 'rgba(255,122,47,0)']]);
+  ctx.fillStyle = radial(ctx, x, y, r, [[0, `rgba(255,178,96,${(0.62 * k).toFixed(3)})`], [0.45, `rgba(255,122,47,${(0.28 * k).toFixed(3)})`], [1, 'rgba(255,122,47,0)']]);
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
@@ -128,11 +128,21 @@ export function daylight(state) {
   if (night) return 0.25 * Math.max(0, 1 - t * 5, (t - 0.85) / 0.15);
   return clamp(0.25 + Math.sin(t * Math.PI) * 1.4, 0.25, 1);
 }
+// Night darkness used by the overlay and the tree shading. Round 3: 0.72
+// (was 0.55) — the round-2 panel read the night as flat, "gelap kurang
+// dalam, glow api kurang menyala". Day frames are untouched (daylight = 1).
+export function nightDarkness(state) {
+  return (1 - daylight(state)) * 0.72;
+}
 function axisCam(focus, viewSize, worldSize) {
   return worldSize <= viewSize ? (worldSize - viewSize) / 2 : clamp(focus - viewSize / 2, 0, worldSize - viewSize);
 }
-function camera(state, view) {
-  const p = state.player || CAMP;
+// The camera follows the player — unless a staged shot pins a focus point
+// (shots.js sets state.cameraFocus per scene; panel round 2: all four shots
+// were framed from near-identical player-centred cameras, so the 2400x1800
+// island read as one small arena). Live play never sets cameraFocus.
+export function camera(state, view) {
+  const p = state.cameraFocus || state.player || CAMP;
   return { x: axisCam(p.x, view.width, WORLD.width), y: axisCam(p.y, view.height, WORLD.height) };
 }
 function zoneAt(x, y) {
@@ -151,10 +161,12 @@ function inEllipse(e, x, y, pad) {
 // Organic biome edges: a zone's outline undulates with two smooth sine
 // harmonics (per-zone phase from a hash, so every zone wobbles differently
 // but deterministically) instead of the old rounded rectangle, which the
-// round-1 panel read as stiff "programmer art". The wobble is ±~20px, so
-// zones keep their map position and resource identity.
-function zoneEdgeOffset(t, phase1, phase2) {
-  return Math.sin(t * Math.PI * 2 * 3 + phase1) * 13 + Math.sin(t * Math.PI * 2 * 7 + phase2) * 7;
+// round-1 panel read as stiff "programmer art". The wobble is ±~31px
+// (round 3: raised from ±20px — the round-2 panel still read the macro
+// composition as geometric blocks), so zones keep their map position and
+// resource identity.
+export function zoneEdgeOffset(t, phase1, phase2) {
+  return Math.sin(t * Math.PI * 2 * 3 + phase1) * 20 + Math.sin(t * Math.PI * 2 * 7 + phase2) * 11;
 }
 function zonePath(ctx, z, seed) {
   const p1 = hash2(seed, 11) * Math.PI * 2, p2 = hash2(seed, 23) * Math.PI * 2;
@@ -197,9 +209,28 @@ function groundPattern(ctx, state, cam, view) {
     ctx.fillStyle = ZONE_LOOK[key].base;
     zonePath(ctx, z, zi + 1); ctx.fill();
     // Soft rim so the wobbly edge melts into the grass instead of cutting it.
-    ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 16; ctx.strokeStyle = ZONE_LOOK[key].speck;
+    ctx.save(); ctx.globalAlpha = 0.3; ctx.lineWidth = 24; ctx.strokeStyle = ZONE_LOOK[key].speck;
     zonePath(ctx, z, zi + 1); ctx.stroke(); ctx.restore();
   }
+  // Soft ground blotches: large low-alpha patches of a zone-tinted shade, so
+  // each biome reads as varied terrain at a glance instead of one flat fill
+  // (panel round 2: "hamparan polos" — the macro read was still geometric
+  // blocks). Pure render: positions are a hash of the cell, never sim state.
+  const B = 130;
+  const bgx0 = Math.max(0, Math.floor(cam.x / B) - 1), bgx1 = Math.min(Math.ceil(WORLD.width / B), Math.ceil((cam.x + view.width) / B) + 1);
+  const bgy0 = Math.max(0, Math.floor(cam.y / B) - 1), bgy1 = Math.min(Math.ceil(WORLD.height / B), Math.ceil((cam.y + view.height) / B) + 1);
+  for (let gy = bgy0; gy < bgy1; gy++) {
+    for (let gx = bgx0; gx < bgx1; gx++) {
+      const h = hash2(gx + 311, gy + 717);
+      if (h > 0.6) continue;
+      const x = gx * B + hash2(gx + 913, gy) * B, y = gy * B + hash2(gx, gy + 577) * B;
+      if (state.pond && inEllipse(state.pond, x, y, 20)) continue;
+      const zone = zoneAt(x, y), look = zone ? ZONE_LOOK[zone] : GRASS;
+      ctx.globalAlpha = 0.1 + h * 0.08;
+      oval(ctx, x, y, 46 + h * 60, 30 + h * 40, h < 0.3 ? '#000000' : h < 0.45 ? mix(look.base, '#e8d9a8', 0.35) : look.speck);
+    }
+  }
+  ctx.globalAlpha = 1;
   const pond = state.pond;
   if (pond) {
     oval(ctx, pond.x, pond.y, pond.rx + 70, pond.ry + 56, mix(SAND, ZONE_LOOK.shore.base, 0.35));
@@ -214,10 +245,30 @@ function groundPattern(ctx, state, cam, view) {
       if (h > 0.62) continue;
       const x = gx * S + hash2(gx + 913, gy) * S, y = gy * S + hash2(gx, gy + 577) * S;
       const zone = zoneAt(x, y), look = zone ? ZONE_LOOK[zone] : GRASS;
-      if (zone === 'quarry' || zone === 'ruins') crack(ctx, x, y, h, zone === 'ruins' && h < 0.14);
-      else if (pond && inEllipse(pond, x, y, 46)) oval(ctx, x, y, 2 + h * 3, 1.5 + h * 2, h < 0.2 ? '#b9a372' : '#e6d4a4');
-      else if (zone === 'thicket' && h < 0.1) { circle(ctx, x, y, 2.4, '#b3263b'); circle(ctx, x + 4, y + 2, 2, '#c8344a'); }
-      else if (zone === 'pinewood' || h < 0.3) oval(ctx, x, y, 3 + h * 6, 2 + h * 3, look.speck);
+      // Render-only decor (panel round 2: the world read empty/flat): small
+      // zone-appropriate props drawn from the same hash cell — never entities,
+      // never sim state. Flowers in the thicket, mushrooms and fallen leaves
+      // in the pinewood, shells on the shore, reeds at the pond's edge, ash
+      // drifts in the ruins, pebbles in the quarry.
+      if (zone === 'quarry' || zone === 'ruins') {
+        crack(ctx, x, y, h, zone === 'ruins' && h < 0.14);
+        if (zone === 'ruins' && h < 0.2) oval(ctx, x, y, 5 + h * 8, 3 + h * 4, 'rgba(210,205,195,0.5)');
+        else if (zone === 'quarry' && h < 0.12) { circle(ctx, x + 3, y + 2, 2.5, '#9a9a9e'); circle(ctx, x - 4, y - 1, 1.8, '#7c7c80'); }
+      } else if (pond && inEllipse(pond, x, y, 46)) oval(ctx, x, y, 2 + h * 3, 1.5 + h * 2, h < 0.2 ? '#b9a372' : '#e6d4a4');
+      else if (pond && inEllipse(pond, x, y, 100) && h < 0.14) {
+        ctx.strokeStyle = '#4d7a3a'; ctx.lineWidth = 1.6; ctx.beginPath();
+        ctx.moveTo(x - 3, y); ctx.lineTo(x - 5, y - 12); ctx.moveTo(x + 2, y); ctx.lineTo(x + 3, y - 15); ctx.moveTo(x + 6, y); ctx.lineTo(x + 8, y - 10); ctx.stroke();
+        circle(ctx, x + 3, y - 16, 2, '#7a5a3a');
+      } else if (zone === 'thicket' && h < 0.1) { circle(ctx, x, y, 2.4, '#b3263b'); circle(ctx, x + 4, y + 2, 2, '#c8344a'); }
+      else if (zone === 'thicket' && h < 0.17) { circle(ctx, x, y, 2.2, '#f5b942'); circle(ctx, x + 4, y - 2, 1.8, '#f2e3c2'); circle(ctx, x - 3, y + 3, 1.6, '#c86a9a'); }
+      else if (zone === 'pinewood' && h >= 0.5 && h < 0.56) {
+        ctx.fillStyle = '#e8dcc0'; ctx.fillRect(x - 1, y - 6, 2, 7);
+        circle(ctx, x, y - 7, 3.4, '#b3263b'); circle(ctx, x - 1, y - 8, 0.9, '#f2e3c2'); circle(ctx, x + 1.2, y - 6.5, 0.7, '#f2e3c2');
+      } else if ((zone === 'pinewood' || zone === 'thicket') && h >= 0.56 && h < 0.62) {
+        circle(ctx, x, y, 1.8, '#c98a3d'); circle(ctx, x + 5, y + 2, 1.5, '#a35d28'); circle(ctx, x - 4, y + 3, 1.4, '#d8a04a');
+      } else if (zone === 'shore' && h >= 0.3 && h < 0.38) {
+        circle(ctx, x, y, 2.2, '#f2e3c2'); circle(ctx, x + 5, y + 2, 1.7, '#e8b8a0'); circle(ctx, x - 4, y + 1, 1.4, '#d8c49a');
+      } else if (zone === 'pinewood' || h < 0.3) oval(ctx, x, y, 3 + h * 6, 2 + h * 3, look.speck);
       else tuft(ctx, x, y, look.speck);
     }
   }
@@ -252,6 +303,14 @@ function drawPond(ctx, pond, time) {
   ctx.ellipse(pond.x, pond.y, pond.rx + 8 + wob, pond.ry + 7 + wob, 0, 0, TAU); ctx.stroke();
   ctx.fillStyle = radial(ctx, pond.x, pond.y - pond.ry * 0.3, pond.rx, [[0, '#4a93b0'], [0.7, PALETTE.water], [1, '#24566f']]);
   ctx.beginPath(); ctx.ellipse(pond.x, pond.y, pond.rx, pond.ry, 0, 0, TAU); ctx.fill();
+  // Lily pads: deterministic render-only props on the water (panel round 2:
+  // the shore read as one flat sand ellipse).
+  for (let i = 0; i < 5; i++) {
+    const lx = pond.x + (hash2(i, 41) - 0.5) * pond.rx * 1.5, ly = pond.y + (hash2(i, 43) - 0.5) * pond.ry * 1.4;
+    oval(ctx, lx, ly, 9 + hash2(i, 47) * 5, 6 + hash2(i, 53) * 3, '#3d6b2a');
+    poly(ctx, [lx, ly, lx + 8, ly - 4, lx + 8, ly + 4], PALETTE.water);
+    if (i === 2) circle(ctx, lx - 2, ly - 2, 2, '#f2e3c2');
+  }
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
   for (let i = 0; i < 10; i++) {
     const gx = pond.x + (hash2(i, 3) - 0.5) * pond.rx * 1.4, gy = pond.y + (hash2(i, 9) - 0.5) * pond.ry * 1.3, sh = Math.sin(time * 1.3 + i) * 4;
@@ -353,8 +412,8 @@ function drawCampfire(ctx, s, time) {
   ctx.fillStyle = '#6b4a2b';
   for (const r of [-0.5, 0.5]) { ctx.save(); ctx.translate(x, y); ctx.rotate(r); ctx.fillRect(-14, -3, 28, 6); ctx.restore(); }
   if (!s.lit) { oval(ctx, x, y - 2, 9, 4, '#4a4541'); return; }
-  ctx.fillStyle = radial(ctx, x, y - 6, 40, [[0, 'rgba(255,170,80,0.55)'], [1, 'rgba(255,122,47,0)']]);
-  ctx.fillRect(x - 40, y - 46, 80, 80);
+  ctx.fillStyle = radial(ctx, x, y - 6, 54, [[0, 'rgba(255,170,80,0.68)'], [1, 'rgba(255,122,47,0)']]);
+  ctx.fillRect(x - 54, y - 60, 108, 108);
   fireLayers(ctx, x, y - 1, time, id, 1);
   embers(ctx, x, y, time, id, 1, 6);
 }
@@ -370,8 +429,8 @@ function drawSignalFire(ctx, s, time) {
     const ph = (time * 0.22 + i / 9) % 1;
     circle(ctx, x + Math.sin(ph * 5 + i) * 14 * ph, y - 70 - ph * 190, 9 + ph * 22, `rgba(96,96,108,${(0.42 * (1 - ph)).toFixed(3)})`);
   }
-  ctx.fillStyle = radial(ctx, x, y - 20, 70, [[0, 'rgba(255,170,80,0.6)'], [1, 'rgba(255,122,47,0)']]);
-  ctx.fillRect(x - 70, y - 90, 140, 140);
+  ctx.fillStyle = radial(ctx, x, y - 20, 88, [[0, 'rgba(255,170,80,0.72)'], [1, 'rgba(255,122,47,0)']]);
+  ctx.fillRect(x - 88, y - 108, 176, 176);
   fireLayers(ctx, x, y, time, id, 1.9);
   embers(ctx, x, y, time, id, 1.6, 10);
 }
@@ -517,10 +576,21 @@ function drawParticles(ctx, list) {
   ctx.globalAlpha = 1;
 }
 function drawPopups(ctx, list) {
+  // Round 3 (panel round 2, Neon minor): the old 22px upward drift carried a
+  // "-18" damage number from below the warden's feet into his body, and
+  // overlapping "+50/-22" numbers were hard to read. The drift is now 10px
+  // and every popup carries a dark pill, so the number stays legible and
+  // clear of the sprite it belongs to.
   for (const p of list || []) {
     const a = p.maxLife ? clamp(p.life / p.maxLife, 0, 1) : 1;
+    const text = String(p.text ?? '');
+    const y = p.y - (1 - a) * 10;
+    const w = textW(ctx, text, 14) + 14;
+    ctx.globalAlpha = a * 0.9;
+    ctx.fillStyle = 'rgba(20,12,6,0.55)';
+    roundRect(ctx, p.x - w / 2, y - 11, w, 22, 9); ctx.fill();
     ctx.globalAlpha = a;
-    label(ctx, String(p.text ?? ''), p.x, p.y - (1 - a) * 22, 14, p.color || PALETTE.parchment, 'center', 'rgba(20,12,6,0.85)');
+    label(ctx, text, p.x, y, 14, p.color || PALETTE.parchment, 'center', 'rgba(20,12,6,0.85)');
   }
   ctx.globalAlpha = 1;
 }
@@ -528,22 +598,34 @@ function drawPopups(ctx, list) {
 // ---------- light & weather (screen space) ----------
 function nightOverlay(ctx, state, cam, view, darkness) {
   const time = state.time || 0;
-  ctx.fillStyle = radial(ctx, view.width / 2, view.height / 2, Math.max(view.width, view.height) * 0.75, [[0, 'rgba(0,0,0,0)'], [0.55, 'rgba(0,0,0,0)'], [1, 'rgba(5,8,16,0.4)']]);
+  // Vignette deepens with the night (day frames keep the old soft edge).
+  ctx.fillStyle = radial(ctx, view.width / 2, view.height / 2, Math.max(view.width, view.height) * 0.75, [[0, 'rgba(0,0,0,0)'], [0.55, 'rgba(0,0,0,0)'], [1, `rgba(5,8,16,${(0.4 + darkness * 0.25).toFixed(3)})`]]);
   ctx.fillRect(0, 0, view.width, view.height);
   if (darkness <= 0.01) return;
   ctx.fillStyle = `rgba(13,21,38,${darkness.toFixed(3)})`; ctx.fillRect(0, 0, view.width, view.height);
-  const k = darkness / 0.55;
+  // Stars once the light goes: deterministic screen-space positions, so the
+  // same frozen frame always paints the same sky.
+  if (darkness > 0.12) {
+    for (let i = 0; i < 70; i++) {
+      const sx = hash2(i, 601) * view.width, sy = hash2(i, 602) * view.height * 0.6;
+      const tw = 0.25 + 0.55 * Math.abs(Math.sin(time * 1.7 + i * 2.1));
+      ctx.globalAlpha = tw * Math.min(1, darkness * 1.8);
+      circle(ctx, sx, sy, hash2(i, 603) < 0.15 ? 1.8 : 1.1, '#e8ecff');
+    }
+    ctx.globalAlpha = 1;
+  }
+  const k = darkness / 0.72;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const s of state.structures || []) {
     const cfg = STRUCTURE[s.kind];
     if (!s.lit || !cfg || !cfg.warmRadius) continue;
-    warmLight(ctx, s.x - cam.x, s.y - cam.y, cfg.warmRadius * (0.95 + Math.sin(time * 9 + (s.id || 0)) * 0.03), k);
+    warmLight(ctx, s.x - cam.x, s.y - cam.y, cfg.warmRadius * 1.15 * (0.95 + Math.sin(time * 9 + (s.id || 0)) * 0.03), k);
   }
   for (const r of state.ruins || []) if ((r.embers ?? 0) > 0) warmLight(ctx, r.x - cam.x, r.y - cam.y, 70, k * 0.6);
   const p = state.player;
   if (p && p.torchLit) {
     const fl = (state.weather?.rain || 0) > 0 ? 0.85 + Math.sin(time * 23) * 0.12 : 1;
-    warmLight(ctx, p.x - cam.x, p.y - cam.y - 10, 160 * fl, k);
+    warmLight(ctx, p.x - cam.x, p.y - cam.y - 10, 200 * fl, k);
   }
   ctx.restore();
 }
@@ -553,8 +635,8 @@ function drawEyeGlows(ctx, state, cam, darkness) {
   for (const w of state.wolves) {
     const a = isAlphaWolf(w), s = a ? 1.6 : 1, d = wolfDir(w, state);
     const ex = w.x + d * 17.5 * s - cam.x, ey = w.y - 11.5 * s - cam.y, col = a ? '255,60,48' : '255,224,102';
-    ctx.fillStyle = radial(ctx, ex, ey, 9 * s, [[0, `rgba(${col},${Math.min(1, darkness * 1.6).toFixed(3)})`], [1, `rgba(${col},0)`]]);
-    ctx.fillRect(ex - 10 * s, ey - 10 * s, 20 * s, 20 * s);
+    ctx.fillStyle = radial(ctx, ex, ey, 11 * s, [[0, `rgba(${col},${Math.min(1, darkness * 2.2).toFixed(3)})`], [1, `rgba(${col},0)`]]);
+    ctx.fillRect(ex - 11 * s, ey - 11 * s, 22 * s, 22 * s);
     circle(ctx, ex, ey, 1.6 * s, `rgb(${col})`);
   }
   ctx.restore();
@@ -698,7 +780,12 @@ function canAfford(state, cost) {
 function drawCraftMenu(ctx, state, view) {
   const keys = Object.keys(RECIPES), cw = 112, ch = 96, gap = 8, total = keys.length * cw + (keys.length - 1) * gap;
   const x0 = (view.width - total) / 2, y = view.height - 222;
-  label(ctx, 'CRAFT — press 1–5 · C to close', view.width / 2, y - 14, 14, PALETTE.parchment, 'center', PALETTE.ink);
+  // The header line sits on a parchment panel (panel round 2, Neon minor:
+  // the bare controls line vanished against bright sand).
+  const header = 'CRAFT — press 1–5 · C to close';
+  const hw = textW(ctx, header, 14) + 28;
+  panel(ctx, view.width / 2 - hw / 2, y - 32, hw, 30);
+  label(ctx, header, view.width / 2, y - 17, 14, PALETTE.ink, 'center');
   keys.forEach((key, i) => {
     const r = RECIPES[key], x = x0 + i * (cw + gap), ok = canAfford(state, r.cost), ink = ok ? PALETTE.ink : '#6b5d43';
     // Unaffordable cards stay warm parchment, never flat grey (panel round 1:
@@ -749,7 +836,7 @@ function drawHUD(ctx, state, view) {
 export function render(ctx, state, view) {
   if (!ctx || !state) return;
   const v = { width: view?.width || 1280, height: view?.height || 720 };
-  const time = state.time || 0, darkness = (1 - daylight(state)) * 0.55, shade = darkness / 0.55, cam = camera(state, v);
+  const time = state.time || 0, darkness = nightDarkness(state), shade = darkness / 0.72, cam = camera(state, v);
   ctx.save();
   ctx.fillStyle = PALETTE.night; ctx.fillRect(0, 0, v.width, v.height);
   ctx.translate(-cam.x, -cam.y);

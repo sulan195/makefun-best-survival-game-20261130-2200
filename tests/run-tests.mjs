@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, totalItems, isWarm, objectivesForDay, nearestOf } from '../game/src/world.js';
 import { step, autopilot, spawnWave } from '../game/src/sim.js';
+import { stageShot } from '../game/src/shots.js';
+import { camera, nightDarkness, zoneEdgeOffset } from '../game/src/render.js';
 import { WORLD, PLAYER, RECIPES, TOTAL_NIGHTS } from '../game/src/config.js';
 
 const NEUTRAL = () => ({ moveX: 0, moveY: 0, action: false, attack: false, craft: null, eat: null, mouseX: 0, mouseY: 0, mouseDown: false });
@@ -241,4 +243,61 @@ test('sim: damage numbers spawn above the wolf HP bar (panel round 1)', () => {
   assert.ok(dmg, 'a damage number spawned');
   // The HP bar sits at wolf.y - 30; the number must clear it with margin.
   assert.ok(dmg.y <= wolf.y - 40, `damage number ${dmg.y} clears HP bar at ${wolf.y - 30}`);
+});
+
+test('render: cameraFocus overrides the player-centred camera (panel round 2)', () => {
+  const view = { width: 1280, height: 720 };
+  const withFocus = camera({ cameraFocus: { x: 500, y: 400 }, player: { x: 1200, y: 900 } }, view);
+  assert.deepEqual(withFocus, { x: 0, y: 40 });
+  const plain = camera({ player: { x: 1200, y: 900 } }, view);
+  assert.deepEqual(plain, { x: 560, y: 540 });
+  // Live play never sets cameraFocus: the camera still follows the player.
+  assert.equal(createWorld(1).cameraFocus, undefined);
+});
+
+test('render: night is deep enough to read as dramatic (panel round 2)', () => {
+  // Night 3, 6s in — the night-shot frame: round 2 darkness was ~0.48.
+  const d = nightDarkness({ phase: 'night', timeInPhase: 6 });
+  assert.ok(d > 0.55, `night darkness ${d} deeper than round 2`);
+  assert.ok(nightDarkness({ phase: 'day', timeInPhase: 45 }) < 0.05, 'day stays bright');
+});
+
+test('render: biome edge wobble is large enough to break the macro blocks (panel round 2)', () => {
+  // Round 2 wobble peaked at ±20px and still read as geometric blocks.
+  let peak = 0;
+  for (let i = 0; i <= 200; i++) peak = Math.max(peak, Math.abs(zoneEdgeOffset(i / 200, 1.3, 4.1)));
+  assert.ok(peak > 25 && peak <= 32, `wobble peak ${peak.toFixed(1)}px`);
+});
+
+test('shots: every scene frames a different camera focus (panel round 2)', () => {
+  const foci = {};
+  for (const name of ['dawn', 'night', 'build', 'finale']) {
+    const world = createWorld(1);
+    const result = stageShot(name, world);
+    assert.equal(result.name, name);
+    assert.ok(world.cameraFocus, `${name} sets a camera focus`);
+    assert.ok(world.cameraFocus.x >= 0 && world.cameraFocus.x <= WORLD.width, 'focus in bounds x');
+    assert.ok(world.cameraFocus.y >= 0 && world.cameraFocus.y <= WORLD.height, 'focus in bounds y');
+    foci[name] = world.cameraFocus;
+  }
+  const keys = Object.keys(foci);
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = foci[keys[i]], b = foci[keys[j]];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      // >50px: the round-2 bug was four player-centred cameras whose foci
+      // sat 24px apart (dawn vs night); the round-3 foci sit 62px+ apart.
+      assert.ok(d > 50, `${keys[i]} vs ${keys[j]} cameras differ by ${Math.round(d)}px`);
+    }
+  }
+});
+
+test('shots: night scene stages one fish so the day-3 objective reads in progress (panel round 2)', () => {
+  const world = createWorld(1);
+  stageShot('night', world);
+  assert.equal(world.day, 3);
+  assert.equal(world.phase, 'night');
+  assert.ok((world.inventory.fish || 0) >= 1, 'at least one fish staged');
+  const fishObj = world.objectives.find((o) => o.id === 'fish');
+  assert.ok(fishObj && fishObj.progress >= 1, 'fish objective progress matches the staged fish');
 });
