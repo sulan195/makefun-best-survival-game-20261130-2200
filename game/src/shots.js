@@ -12,7 +12,7 @@ const DT = 1 / 30;
 const MAX_STEPS = 40000;
 const PHASE_SLACK_SEC = 5; // tolerance for float drift in timeInPhase
 
-export const SHOT_NAMES = Object.freeze(['dawn', 'night', 'build', 'storm']);
+export const SHOT_NAMES = Object.freeze(['dawn', 'night', 'build', 'storm', 'finale']);
 
 function hasEnded(state) {
   return Boolean(state.gameOver || state.victory);
@@ -88,11 +88,25 @@ function stageStorm(run) {
   runFor(run, 6);
 }
 
+function stageFinale(run) {
+  // Night 5: the warden at the lit signal fire, Grey Maw charging in while
+  // the ordinary pack circles the light. 12s in, the alpha has closed the
+  // distance from the den and the duel is on — the game's climax, which no
+  // other shot shows.
+  const night = 5;
+  const budget = night * DAY_LENGTH_SEC + (night - 1) * NIGHT_LENGTH_SEC + PHASE_SLACK_SEC * night;
+  if (!runUntil(run, isNightOf(night), budget)) return;
+  // 7s: Grey Maw has just closed from the den and the duel is on. At 12s
+  // the autopilot has already killed him and only the circling pack is left.
+  runFor(run, 7);
+}
+
 const SCENES = {
   dawn: stageDawn,
   night: stageNight,
   build: stageBuild,
   storm: stageStorm,
+  finale: stageFinale,
 };
 
 /**

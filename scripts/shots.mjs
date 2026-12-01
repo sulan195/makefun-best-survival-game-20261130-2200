@@ -9,10 +9,10 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
 const SHOTS = [
-  ['night', '1-night.jpg'],
-  ['dawn', '2-dawn.jpg'],
-  ['build', '3-build.jpg'],
-  ['storm', '4-storm.jpg'],
+  ['finale', '1-finale.jpg'],
+  ['night', '2-night.jpg'],
+  ['dawn', '3-dawn.jpg'],
+  ['build', '4-build.jpg'],
 ];
 
 const server = spawn('node', ['serve.ts'], { stdio: 'ignore' });

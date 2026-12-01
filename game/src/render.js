@@ -192,7 +192,10 @@ function drawCoast(ctx, time) {
   ctx.strokeRect(30, 30, WORLD.width - 60, WORLD.height - 60);
 }
 function drawZoneLabels(ctx) {
-  for (const key of ZONE_ORDER) { const z = ZONES[key]; label(ctx, z.label.toUpperCase(), z.x + 24, z.y + 26, 15, 'rgba(242,227,194,0.55)'); }
+  // Labels sit at each zone's vertical centre and are drawn AFTER the
+  // entities (see render), so a tree never covers the middle of a word and
+  // the text never hides under the top HUD band.
+  for (const key of ZONE_ORDER) { const z = ZONES[key]; label(ctx, z.label.toUpperCase(), z.x + 24, z.y + z.h / 2, 15, 'rgba(242,227,194,0.55)'); }
 }
 
 // ---------- world entities ----------
@@ -356,7 +359,7 @@ function wolfDir(w, state) {
 function drawWolf(ctx, w, state) {
   const alpha = isAlphaWolf(w), s = alpha ? 1.6 : 1, dir = wolfDir(w, state), id = w.id || 0;
   const run = Math.sin((state.time || 0) * 14 + id);
-  const fur = alpha ? '#3d3a40' : '#8b8b92', back = alpha ? '#211f24' : '#5c5c65', belly = alpha ? '#55525a' : '#b3b3b8';
+  const fur = alpha ? '#3d3a40' : '#6f6f79', back = alpha ? '#211f24' : '#4e4e58', belly = alpha ? '#55525a' : '#9c9ca4';
   ctx.save(); ctx.translate(w.x, w.y); shadow(ctx, 0, 10 * s, 19 * s); ctx.scale(dir * s, s);
   ctx.lineCap = 'round'; ctx.strokeStyle = back; ctx.lineWidth = 3.2; ctx.beginPath();
   for (const [lx, ph] of [[-9, 1], [-5, -1], [7, -1], [11, 1]]) { ctx.moveTo(lx, 0); ctx.lineTo(lx + run * 3 * ph, 9); }
@@ -366,7 +369,7 @@ function drawWolf(ctx, w, state) {
   poly(ctx, [10, -15, 12, -24, 16, -15], back); poly(ctx, [15, -15, 18, -23, 20, -14], back);
   circle(ctx, 15, -10, 7.5, fur); oval(ctx, 22, -8, 5.5, 3.4, fur); circle(ctx, 27, -8.5, 1.6, PALETTE.ink);
   circle(ctx, 17.5, -11.5, 1.7, alpha ? '#ff3b30' : '#ffe066');
-  if ((w.hitT || w.hurtT || 0) > 0) { ctx.globalAlpha = 0.5; oval(ctx, 2, -6, 20, 12, '#ffffff'); ctx.globalAlpha = 1; }
+  if ((w.hitT || w.hurtT || 0) > 0) { ctx.globalAlpha = 0.35; oval(ctx, 2, -6, 16, 10, '#ffffff'); ctx.globalAlpha = 1; }
   ctx.restore();
   const maxHp = w.maxHp || (alpha ? ALPHA.hp : 0);
   if (alpha) {
@@ -655,7 +658,7 @@ export function render(ctx, state, view) {
   ctx.save();
   ctx.fillStyle = PALETTE.night; ctx.fillRect(0, 0, v.width, v.height);
   ctx.translate(-cam.x, -cam.y);
-  groundPattern(ctx, state, cam, v); drawCoast(ctx, time); drawZoneLabels(ctx);
+  groundPattern(ctx, state, cam, v); drawCoast(ctx, time);
   drawPond(ctx, state.pond, time);
   for (const r of state.ruins || []) drawRuin(ctx, r, time);
   for (const s of state.stumps || []) drawStump(ctx, s);
@@ -666,6 +669,7 @@ export function render(ctx, state, view) {
   for (const s of state.structures || []) drawStructure(ctx, s, time);
   for (const w of state.wolves || []) drawWolf(ctx, w, state);
   drawPlayer(ctx, state);
+  drawZoneLabels(ctx);
   drawParticles(ctx, state.particles);
   ctx.restore();
   nightOverlay(ctx, state, cam, v, darkness);

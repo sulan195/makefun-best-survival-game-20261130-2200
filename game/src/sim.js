@@ -61,7 +61,11 @@ function attackRangeFor(player) {
 function popup(state, x, y, text, color = COLORS.text) {
   const duplicate = state.popups.some((p) => p.text === text && p.life > POPUP_LIFE - 0.4);
   if (duplicate) return;
-  state.popups.push({ x, y, text, color, life: POPUP_LIFE, maxLife: POPUP_LIFE });
+  // Stack: several feedback numbers spawned at one spot in the same frames
+  // (e.g. "+1 Stone" + "Crafted Campfire") pile up unreadably. Shift each
+  // new popup above the live ones near it, so they read as a list.
+  const near = state.popups.filter((p) => p.life > 0 && Math.hypot(p.x - x, p.y - y) < 50).length;
+  state.popups.push({ x, y: y - near * 16, text, color, life: POPUP_LIFE, maxLife: POPUP_LIFE });
 }
 
 function burst(state, x, y, count, color, speed = 120) {
