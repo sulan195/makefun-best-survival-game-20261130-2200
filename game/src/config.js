@@ -52,7 +52,7 @@ export const RECIPES = {
   spear: { name: 'Spear', cost: { wood: 3, flint: 1 }, desc: '+damage, +reach in fights' },
   palisade: { name: 'Palisade', cost: { wood: 8 }, desc: 'A wall wolves must chew through' },
   signalFire: { name: 'Signal Fire', cost: { wood: 10, stone: 5, ember: 3 }, desc: 'Light it on night 5 to win' },
-  snare: { name: 'Snare Trap', cost: { wood: 3, flint: 1 }, desc: 'Place it — rabbits wander in, meat waits' },
+  snare: { name: 'Snare Trap', cost: { wood: 3, flint: 1 }, desc: 'Place to catch rabbits for meat' },
 };
 
 export const WOLF = {

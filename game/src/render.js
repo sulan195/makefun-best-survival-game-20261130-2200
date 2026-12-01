@@ -186,7 +186,7 @@ const DECOR_PLAN = [
   ['grassclump', 'shore', 40, 0], ['driftwood', 'shore', 10, 1], ['lichenRock', 'shore', 7, 0],
   ['drum', 'ruins', 9, 0], ['wallfrag', 'ruins', 10, 0], ['flagstone', 'ruins', 5, 1],
   ['scorch', 'ruins', 8, 1], ['stake', 'ruins', 12, 0], ['vent', 'ruins', 5, 0], ['bones', 'ruins', 4, 1],
-  ['grassclump', null, 90, 0], ['flowers', null, 30, 1], ['rockSmall', null, 20, 0], ['shrub', null, 22, 0], ['sapling', null, 8, 0],
+  ['grassclump', null, 125, 0], ['flowers', null, 30, 1], ['rockSmall', null, 28, 0], ['shrub', null, 32, 0], ['sapling', null, 8, 0], ['bramble', null, 16, 0], ['boulder', 'quarry', 6, 0],
 ];
 function decorFor(state) {
   if (!state || state.seed === undefined) return null;
@@ -467,8 +467,8 @@ function pondRad(a) {
 }
 function pondPath(ctx, pond, s, wob = 0) {
   ctx.beginPath();
-  for (let i = 0; i <= 72; i++) {
-    const a = (i / 72) * TAU, k = pondRad(a) * s + wob;
+  for (let i = 0; i <= 144; i++) {
+    const a = (i / 144) * TAU, k = pondRad(a) * s + wob;
     const x = pond.x + Math.cos(a) * pond.rx * k, y = pond.y + Math.sin(a) * pond.ry * k;
     if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
   }
@@ -552,6 +552,7 @@ function paintPondShore(ctx, pond) {
   if (!pond) return;
   pondPath(ctx, pond, 1.30); ctx.fillStyle = 'rgba(86,96,62,0.45)'; ctx.fill();
   pondPath(ctx, pond, 1.13); ctx.fillStyle = SAND; ctx.fill();
+  pondPath(ctx, pond, 1.095); ctx.fillStyle = '#bfae84'; ctx.fill();
   pondPath(ctx, pond, 1.06); ctx.fillStyle = '#cdbd92'; ctx.fill();
   pondPath(ctx, pond, 1.035); ctx.fillStyle = '#8c7f60'; ctx.fill();
   // Submerged stones in the shelf band (seen through the water gradient).
@@ -694,6 +695,10 @@ function drawZoneLabels(ctx, cam, view) {
       const w = textW(ctx, z.label.toUpperCase(), 15);
       sx = clamp(sx - cam.x, 12, view.width - w - 12) + cam.x;
       sy = clamp(sy - cam.y, 24, view.height - 20) + cam.y;
+      // Never slide a label under the minimap (Neon R5: ASHEN RUINS was
+      // clipped behind its left edge). The minimap owns the top-right
+      // ~150x150 view units — a label whose anchor lands there is skipped.
+      if (sx - cam.x > view.width - 300 && sy - cam.y < 170) continue;
     }
     label(ctx, z.label.toUpperCase(), sx, sy, 15, 'rgba(242,227,194,0.55)');
   }
@@ -765,14 +770,15 @@ function drawPond(ctx, pond, time) {
     ctx.beginPath(); ctx.ellipse(rx, ry, 2 + u * 20, (2 + u * 20) * 0.45, 0, 0, TAU); ctx.stroke();
   }
   ctx.restore();
-  // The jetty: a plank finger from the east bank — the fishing stage.
-  ctx.save(); ctx.translate(pond.x + pond.rx * 0.86, pond.y - 8); ctx.rotate(0.06);
-  shadow(ctx, 0, 10, 34);
-  for (let i = 0; i < 8; i++) {
+  // The jetty: a plank finger from the east bank — the fishing stage. Its
+  // east end now lands ON the sand (Neon R5: it floated, detached).
+  ctx.save(); ctx.translate(pond.x + pond.rx * 0.80, pond.y - 8); ctx.rotate(0.06);
+  shadow(ctx, 0, 10, 40);
+  for (let i = 0; i < 13; i++) {
     ctx.fillStyle = i % 2 ? '#7d5e3e' : '#6e5236';
-    ctx.fillRect(-64 + i * 9, -12, 8, 24);
+    ctx.fillRect(-66 + i * 9, -12, 8, 24);
   }
-  for (const px of [-58, 52]) for (const py of [-12, 12]) circle(ctx, px, py, 3, '#4a3624');
+  for (const px of [-60, 44]) for (const py of [-12, 12]) circle(ctx, px, py, 3, '#4a3624');
   ctx.restore();
   // Broken foam waterline: a drifting dashed stroke, not a solid ring.
   const wob = Math.sin(time * 2) * 0.004;
@@ -935,7 +941,15 @@ function drawStructure(ctx, s, time) {
   const cfg = STRUCTURE[s.kind];
   if (!cfg) return;
   const k = s.kind === KIND.SIGNAL_FIRE ? 1.5 : 1;
-  if (cfg.maxFuel && s.lit && typeof s.fuel === 'number') hpBar(ctx, s.x, s.y + 20 * k, 32, s.fuel / cfg.maxFuel, PALETTE.gold);
+  // Fuel reads as FUEL, not health (Neon R5): an amber bar with a flame
+  // pip at its left end, distinct from the red structure-HP bar below it.
+  if (cfg.maxFuel && s.lit && typeof s.fuel === 'number') {
+    const fw = 32, fx = s.x - fw / 2, fy = s.y + 20 * k;
+    ctx.fillStyle = 'rgba(20,12,6,0.72)'; roundRect(ctx, fx - 7, fy - 3, fw + 10, 7, 3); ctx.fill();
+    ctx.fillStyle = '#3a2413'; roundRect(ctx, fx, fy - 1.5, fw, 4, 2); ctx.fill();
+    ctx.fillStyle = '#f5a623'; roundRect(ctx, fx, fy - 1.5, Math.max(2, fw * clamp(s.fuel / cfg.maxFuel, 0, 1)), 4, 2); ctx.fill();
+    flame(ctx, fx - 3.5, fy + 3.4, 2.6, 6.5, PALETTE.ember);
+  }
   if (typeof s.hp === 'number' && s.hp < cfg.hp) hpBar(ctx, s.x, s.y + 27 * k, 32, s.hp / cfg.hp);
 }
 function isAlphaWolf(w) { return w.kind === KIND.ALPHA || !!w.alpha || !!w.isAlpha; }
@@ -1170,11 +1184,15 @@ function drawPopups(ctx, list) {
     const text = String(p.text ?? '');
     const y = p.y - 6 - (1 - a) * 10;
     const w = textW(ctx, text, 14) + 14;
-    ctx.globalAlpha = a * 0.9;
-    ctx.fillStyle = 'rgba(20,12,6,0.55)';
+    // Damage numbers get a deep crimson, near-opaque pill with near-white
+    // text (Neon R5: the translucent brown pill + red text washed out over
+    // firelight and read as mud). Everything else keeps the dark pill.
+    const isDamage = p.color === '#ff5a4d';
+    ctx.globalAlpha = a * (isDamage ? 0.92 : 0.9);
+    ctx.fillStyle = isDamage ? 'rgba(110,12,20,0.92)' : 'rgba(20,12,6,0.62)';
     roundRect(ctx, p.x - w / 2, y - 11, w, 22, 9); ctx.fill();
     ctx.globalAlpha = a;
-    label(ctx, text, p.x, y, 14, p.color || PALETTE.parchment, 'center', 'rgba(20,12,6,0.85)');
+    label(ctx, text, p.x, y, 14, isDamage ? '#fff2ee' : (p.color || PALETTE.parchment), 'center', 'rgba(20,12,6,0.85)');
   }
   ctx.globalAlpha = 1;
 }
@@ -1803,6 +1821,14 @@ export function render(ctx, state, view) {
   drawZoneLabels(ctx, cam, wv);
   drawParticles(ctx, state.particles);
   ctx.restore();
+  // Morning gold: the first ~30s of a day carry a warm wash (Neon R5:
+  // dawn read overcast). Fades out as the day brightens.
+  if (state.phase === 'day' && state.timeInPhase < 30) {
+    const wa = (1 - state.timeInPhase / 30) * 0.13;
+    const wg = ctx.createLinearGradient(0, 0, 0, v.height);
+    wg.addColorStop(0, `rgba(255,186,92,${wa})`); wg.addColorStop(1, `rgba(255,140,60,${wa * 0.45})`);
+    ctx.fillStyle = wg; ctx.fillRect(0, 0, v.width, v.height);
+  }
   nightOverlay(ctx, state, cam, v, darkness);
   drawEyeGlows(ctx, state, cam, darkness);
   ctx.save(); ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM); ctx.translate(-cam.x, -cam.y); drawPopups(ctx, state.popups); drawPopups(ctx, state.floaters); ctx.restore();

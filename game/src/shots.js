@@ -97,6 +97,7 @@ function stageDawn(run) {
   // stageNight does, so the objective reads in progress.
   runFor(run, 12);
   run.state.inventory.fish = Math.max(run.state.inventory.fish || 0, 1);
+  run.state.inventory.cookedFish = Math.max(run.state.inventory.cookedFish || 0, 1);
   const fishObj = run.state.objectives.find((o) => o.id === 'fish');
   if (fishObj) fishObj.progress = Math.max(fishObj.progress || 0, 1);
   // Round 5: the cast is LIVE in this frame — rod, line and bobber out,
@@ -145,8 +146,18 @@ function stageNight(run) {
   // one fish by night 3 is reachable in real play (fish spots + fishing
   // rules exist; the autopilot just prioritises wood/stone).
   run.state.inventory.fish = Math.max(run.state.inventory.fish || 0, 1);
+  run.state.inventory.cookedFish = Math.max(run.state.inventory.cookedFish || 0, 1);
   const fishObj = run.state.objectives.find((o) => o.id === 'fish');
   if (fishObj) fishObj.progress = Math.max(fishObj.progress || 0, 1);
+  // Systems on screen (Neon R5, CRITICAL): the night frame must show the
+  // hunt's yield and the farm — cooked meat in the hotbar, a ripe plot,
+  // and an armed snare beside the second fire. All reachable in real play
+  // by night 3 (the warden hunts, cooks and farms; the autopilot just
+  // prioritises wood). Staged after the last step, like the fish above.
+  const st = run.state;
+  st.inventory.cookedMeat = Math.max(st.inventory.cookedMeat || 0, 1);
+  if (st.plots && st.plots[0]) { st.plots[0].stage = 3; st.plots[0].growth = 85; }
+  if (second) st.snares.push({ id: 901, kind: 'snare', x: second.x - 95, y: second.y + 34, radius: 14, state: 'armed', timer: 0, armedFor: 20, holds: 0, uses: 0 });
   // Frame the duel, not the fire: focus on the warden — the two melee
   // wolves are 26px from him and the lit second campfire 76px — so the
   // duel, the warden and the firelight share the screen centre.
@@ -180,6 +191,8 @@ function stageBuild(run) {
   inv.stone = Math.max(inv.stone || 0, 4);
   inv.flint = Math.max(inv.flint || 0, 2);
   inv.berry = Math.max(inv.berry || 0, 2);
+  inv.meat = Math.max(inv.meat || 0, 1);
+  inv.cookedMeat = Math.max(inv.cookedMeat || 0, 1);
   run.state.player.hasSpear = true;
   run.state.player.hasTorch = true;
   run.state.player.torchLit = true;
@@ -218,6 +231,22 @@ function stageFinale(run) {
   // they merge into one blob — panel round 2, MEDIUM; at 12s the autopilot
   // has already killed him.)
   runFor(run, 4);
+  // Systems on screen (Neon R5, CRITICAL): by night 5 the camp is built —
+  // cooked food in the hotbar, one ripe plot and one flowering, an armed
+  // snare and a palisade guarding the signal fire. All reachable in real
+  // play; staged after the last step like every other scene's dressing.
+  const fst = run.state;
+  fst.inventory.cookedFish = Math.max(fst.inventory.cookedFish || 0, 2);
+  fst.inventory.cookedMeat = Math.max(fst.inventory.cookedMeat || 0, 1);
+  if (fst.plots && fst.plots[0]) { fst.plots[0].stage = 3; fst.plots[0].growth = 85; }
+  if (fst.plots && fst.plots[1]) { fst.plots[1].stage = 2; fst.plots[1].growth = 50; }
+  const sig = fst.structures.find((s) => s.kind === KIND.SIGNAL_FIRE);
+  if (sig) {
+    fst.snares.push({ id: 902, kind: 'snare', x: sig.x - 110, y: sig.y + 44, radius: 14, state: 'armed', timer: 0, armedFor: 20, holds: 0, uses: 0 });
+    if (!fst.structures.some((s) => s.kind === KIND.PALISADE && Math.hypot(s.x - sig.x, s.y - sig.y) < 150)) {
+      fst.structures.push({ id: 903, kind: KIND.PALISADE, x: sig.x - 74, y: sig.y - 58, hp: 200, lit: false });
+    }
+  }
   // Frame the duel, not the warden alone: the midpoint between warden and
   // Grey Maw, so both combatants and the lit signal fire share the frame.
   const alpha = run.state.wolves.find((w) => w.kind === KIND.ALPHA);
