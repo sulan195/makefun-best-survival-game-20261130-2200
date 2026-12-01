@@ -20,7 +20,7 @@ Play: WASD move · E gather · Click/J attack · C craft · 1–5 craft recipe �
 - `game/index.html` + `game/src/` — the game itself (ES modules, no libraries): `config.js` tuning, `random.js` seeded RNG, `world.js` world generation, `sim.js` rules + wolf AI + autopilot, `render.js` canvas art + HUD, `audio.js` synthesized WebAudio sounds, `shots.js` deterministic staged screenshots, `main.js` game loop.
 - `main.ts` — the entrypoint: copies `game/` and `screenshots/` to `/output` and writes `dossier.json` with the vendored make.fun library (`vendor/makefun-game.ts`).
 - `scripts/simulate.mjs` — headless autopilot plays full 5-night games in Node and prints per-night metrics. `scripts/shots.mjs` — captures the 4 staged screenshots with headless Chromium. `tests/run-tests.mjs` — automated test suite.
-- `screenshots/` — 4 renders of the real game: night wolf attack (cover), dawn chopping, campfire building, rain fishing.
+- `screenshots/` — 4 renders of the real game: the night-5 Grey Maw duel at the signal fire (cover), night-1 wolf attack at the campfire, dawn chopping, campfire building with the craft menu open.
 
 ---
 
